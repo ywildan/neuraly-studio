@@ -31,9 +31,11 @@ export interface Order {
   resultLink?: string;
   queuePosition?: number | null;
   tokenExpires?: number | null;
+  creditCharged?: number;
 }
 
 export const START_CREDITS = 10;
+export const VIDEO_COST = 2;
 export const TTS_COST = 3;
 export const MAX_ACTIVE = 3;
 export const STATUS_LABEL: Record<Status, string> = {

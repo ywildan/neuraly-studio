@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 import { Link, scrollToId } from "../lib/router";
-import { MAX_ACTIVE, START_CREDITS, TTS_COST, useStore } from "../lib/store";
+import { MAX_ACTIVE, START_CREDITS, TTS_COST, VIDEO_COST, useStore } from "../lib/store";
 import { Counter, Cross, Go, ICONS, Icon, Reveal, Rings, Ticker, useInView } from "../components/ui";
 import { PhoneMock, SCENES } from "../components/PhoneMock";
 
@@ -163,7 +163,7 @@ function Steps() {
     {
       ic: ICONS.mic,
       t: "Pilih suara",
-      p: <>Upload voice-over sendiri (0 kredit) atau pakai TTS server. Order masuk antrean, maks {MAX_ACTIVE} order aktif.</>,
+      p: <>Generate video {VIDEO_COST} kredit; upload voice-over sendiri atau tambah TTS server +{TTS_COST} kredit. Order masuk antrean, maks {MAX_ACTIVE} order aktif.</>,
     },
     {
       ic: ICONS.download,
@@ -382,16 +382,16 @@ function Pricing() {
   return (
     <section className="section tight" id="harga">
       <div className="wrap">
-        <Head no="04" kicker="Harga kredit" lead="Tanpa langganan, tanpa kartu kredit. Bayar hanya bila kamu memilih TTS.">
+        <Head no="04" kicker="Harga kredit" lead="Tanpa langganan, tanpa kartu kredit. Setiap video memakai kredit, TTS menambah sedikit.">
           Bayar pakai <em>kredit.</em>
         </Head>
         <Reveal className="prices">
           <div className="price">
             <h3 className="h3">Order + VO sendiri</h3>
             <div className="amt">
-              0<small>kredit</small>
+              {VIDEO_COST}<small>kredit</small>
             </div>
-            <p className="muted">Upload file audio voice-over milikmu.</p>
+            <p className="muted">Generate video dengan file audio voice-over milikmu.</p>
             <ul>
               <li>Semua template</li>
               <li>Semua rasio</li>
@@ -401,10 +401,10 @@ function Pricing() {
             <span className="flag">Populer</span>
             <h3 className="h3">Order + TTS server</h3>
             <div className="amt">
-              {TTS_COST}
+              {VIDEO_COST + TTS_COST}
               <small>kredit</small>
             </div>
-            <p className="muted">Voice-over dibuatkan dari naskahmu. Gagal = kredit kembali.</p>
+            <p className="muted">Video {VIDEO_COST} kredit + TTS {TTS_COST} kredit. Voice-over dibuatkan dari naskahmu. Gagal = kredit kembali penuh.</p>
             <ul>
               <li>Tanpa rekam suara</li>
               <li>Refund otomatis bila gagal</li>
@@ -433,7 +433,7 @@ const FAQ = [
   ["Apakah videonya dibuat otomatis oleh AI?", "Order dikerjakan admin lewat paket master prompt. Status dan hasil tampil otomatis di dashboard-mu begitu selesai."],
   ["Bagaimana kalau saya tidak punya nama kanal?", "Kosongkan kolom brand. Video akan dibuat tanpa nama kanal apa pun — pojok layar bersih dan CTA subscribe generik."],
   ["Berapa lama pengerjaan?", "Tergantung antrean. Posisi antreanmu terlihat di dashboard, dan status berubah otomatis dari Menunggu → Diproses → Selesai."],
-  ["Kalau order gagal, kreditku bagaimana?", "Order TTS yang gagal otomatis dikembalikan 3 kredit. Order dengan VO sendiri memang tidak memakai kredit."],
+  ["Kalau order gagal, kreditku bagaimana?", "Seluruh kredit yang terpotong dikembalikan penuh: 2 kredit untuk VO sendiri, 5 kredit untuk TTS server."],
   ["Bisa pakai template sendiri?", "Bisa. Pilih “Template sendiri” dan jelaskan gaya visualmu — warna, tempo potongan, tipe tulisan — di kolom deskripsi."],
 ];
 function Faq() {

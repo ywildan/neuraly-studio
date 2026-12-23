@@ -19,6 +19,7 @@ const ADMIN_PASS = process.env.ADMIN_PASS || '';
 const DEMO_USER = process.env.DEMO_USER || 'demo';
 const DEMO_PASS = process.env.DEMO_PASS || '';
 const START_CREDITS = 10;
+const VIDEO_COST = 2;
 const TTS_COST = 3;
 const MAX_ACTIVE = 3;
 const MAX_RESULT_BYTES = 200 * 1024 * 1024;
@@ -255,7 +256,7 @@ function publicOrder(o) {
     templateDesc: o.templateDesc || '', brandName: o.brandName || '', brandHandle: o.brandHandle || '',
     ratio: o.ratio, voType: o.voType, voFileName: o.voFile || '', notes: o.notes || '',
     status: o.status, createdAt: o.createdAt, claimedAt: o.claimedAt || null,
-    doneAt: o.doneAt || null, refunded: !!o.refunded, hasResult: !!o.resultFile,
+    doneAt: o.doneAt || null, refunded: !!o.refunded, creditCharged: o.creditCharged ?? o.ttsCharged ?? 0, hasResult: !!o.resultFile,
     resultLink: o.resultLink || '', queuePosition: queuePosition(o),
     tokenExpires: o.status === 'diproses' ? (o.tokenExpires || null) : null,
   };
@@ -288,16 +289,15 @@ function createOrder(user, fields, files) {
     if (!['.mp3', '.wav', '.m4a', '.ogg', '.aac', '.flac'].includes(ext)) throw Object.assign(new Error('Format VO harus mp3/wav/m4a/ogg/aac/flac.'), { status: 400 });
     voExt = ext;
   }
-  if (voType === 'tts') {
-    if (user.credits < TTS_COST) throw Object.assign(new Error(`Kredit tidak cukup: TTS butuh ${TTS_COST}, saldomu ${user.credits}.`), { status: 402 });
-    user.credits -= TTS_COST;
-  }
+  const creditCharged = VIDEO_COST + (voType === 'tts' ? TTS_COST : 0);
+  if (user.credits < creditCharged) throw Object.assign(new Error(`Kredit tidak cukup: order ini butuh ${creditCharged} kredit (video ${VIDEO_COST}${voType === 'tts' ? ` + TTS ${TTS_COST}` : ''}), saldomu ${user.credits}.`), { status: 402 });
+  user.credits -= creditCharged;
   const id = 'NS-' + (++db.seq);
   const order = {
     id, username: user.username, topic, template, templateDesc, brandName, brandHandle, ratio, voType, notes,
     status: 'menunggu', createdAt: Date.now(), voFile: null, resultFile: null, resultLink: null,
     uploadToken: null, tokenHash: null, tokenExpires: null, tokenUsed: false,
-    ttsCharged: voType === 'tts' ? TTS_COST : 0, refunded: false,
+    ttsCharged: voType === 'tts' ? TTS_COST : 0, creditCharged, refunded: false,
   };
   if (voType === 'upload') {
     order.voFile = id + voExt;
@@ -322,9 +322,10 @@ function failOrder(o) {
   if (['menunggu', 'diproses'].includes(o.status)) {
     o.status = 'gagal';
     o.tokenUsed = true; o.uploadToken = null;
-    if (o.ttsCharged && !o.refunded) {
+    const refundAmount = o.creditCharged ?? o.ttsCharged ?? 0;
+    if (refundAmount && !o.refunded) {
       const owner = findUser(o.username);
-      if (owner) owner.credits += o.ttsCharged;
+      if (owner) owner.credits += refundAmount;
       o.refunded = true;
     }
     saveDb();
@@ -449,15 +450,15 @@ const server = http.createServer(async (req, res) => {
       <section class="section"><div class="container"><div class="section-head"><span class="kicker">Cara kerja</span><h2 class="h-lg">Tiga langkah.<br>Selesai.</h2></div>
       <div class="steps">
         <article class="card step"><span class="num">1</span><h3 class="h-md">Tulis order</h3><p class="muted">Daftar dapat <b>10 kredit</b>. Isi topik/naskah, pilih template dan rasio 9:16 / 16:9 / 1:1. Nama kanal boleh dikosongkan.</p></article>
-        <article class="card step"><span class="num">2</span><h3 class="h-md">Pilih suara</h3><p class="muted">Upload voice-over sendiri (0 kredit) atau TTS server. Order masuk antrean, maks ${MAX_ACTIVE} order aktif.</p></article>
+        <article class="card step"><span class="num">2</span><h3 class="h-md">Pilih suara</h3><p class="muted">Generate video ${VIDEO_COST} kredit; VO sendiri atau tambah TTS server +${TTS_COST} kredit. Order masuk antrean, maks ${MAX_ACTIVE} order aktif.</p></article>
         <article class="card step"><span class="num">3</span><h3 class="h-md">Unduh MP4</h3><p class="muted">Admin mengerjakan videomu. Begitu status Selesai, tombol unduh muncul di dashboard.</p></article>
       </div></div></section>
       <section class="section" style="padding-top:0"><div class="container">
-      <div class="section-head"><span class="kicker">Harga kredit (demo)</span><h2 class="h-lg">Bayar pakai kredit.</h2></div>
+      <div class="section-head"><span class="kicker">Harga kredit</span><h2 class="h-lg">Bayar pakai kredit.</h2></div>
       <div class="price-grid">
-        <div class="card price"><h3 class="h-sm">Order + VO sendiri</h3><div class="amount">0<span style="font-size:1.1rem"> kredit</span></div><p class="muted">Upload file audio voice-over milikmu.</p></div>
-        <div class="card price featured"><h3 class="h-sm">Order + TTS server</h3><div class="amount">${TTS_COST}<span style="font-size:1.1rem"> kredit</span></div><p class="muted">Voice-over dibuatkan dari naskahmu. Gagal = kredit kembali.</p></div>
-        <div class="card price"><h3 class="h-sm">Saldo awal</h3><div class="amount">${START_CREDITS}<span style="font-size:1.1rem"> kredit</span></div><p class="muted">Gratis untuk akun baru selama demo.</p></div>
+        <div class="card price"><h3 class="h-sm">Order + VO sendiri</h3><div class="amount">${VIDEO_COST}<span style="font-size:1.1rem"> kredit</span></div><p class="muted">Upload file audio voice-over milikmu.</p></div>
+        <div class="card price featured"><h3 class="h-sm">Order + TTS server</h3><div class="amount">${VIDEO_COST + TTS_COST}<span style="font-size:1.1rem"> kredit</span></div><p class="muted">Voice-over dibuatkan dari naskahmu. Gagal = kredit kembali.</p></div>
+        <div class="card price"><h3 class="h-sm">Saldo awal</h3><div class="amount">${START_CREDITS}<span style="font-size:1.1rem"> kredit</span></div><p class="muted">Gratis untuk akun baru.</p></div>
       </div></section>` , true));
     }
 
@@ -516,7 +517,7 @@ const server = http.createServer(async (req, res) => {
         <div class="o-act">${result !== '-' ? result.replace('>Unduh MP4<',' class="btn btn-sm">Unduh MP4<').replace('>Buka hasil<',' class="btn btn-sm">Buka hasil<') : ''}</div></article>`;
       }).join('');
       return sendHtml(res, 200, layout('Dashboard', user, `<div class="page-head"><div><span class="kicker">Dashboard</span><h1>Halo, ${esc(user.username)}!</h1></div><a class="btn btn-lg" href="/order/new">＋ Order baru</a></div>
-      <section class="balance"><div class="balance-card"><span class="kicker" style="color:inherit;opacity:.8">Saldo kredit</span><div class="big">${user.credits}</div><p style="margin:10px 0 0;font-weight:600">VO sendiri 0 kredit · TTS server ${TTS_COST} kredit</p></div><div class="card stat"><span class="kicker">Order aktif</span><b>${mine.filter(o=>['menunggu','diproses'].includes(o.status)).length}</b><span class="muted">antre atau diproses</span></div><div class="card stat"><span class="kicker" style="color:var(--coral)">Video selesai</span><b>${mine.filter(o=>o.status==='selesai').length}</b><span class="muted">siap diunduh</span></div></section>
+      <section class="balance"><div class="balance-card"><span class="kicker" style="color:inherit;opacity:.8">Saldo kredit</span><div class="big">${user.credits}</div><p style="margin:10px 0 0;font-weight:600">Video ${VIDEO_COST} kredit · TTS server +${TTS_COST} kredit</p></div><div class="card stat"><span class="kicker">Order aktif</span><b>${mine.filter(o=>['menunggu','diproses'].includes(o.status)).length}</b><span class="muted">antre atau diproses</span></div><div class="card stat"><span class="kicker" style="color:var(--coral)">Video selesai</span><b>${mine.filter(o=>o.status==='selesai').length}</b><span class="muted">siap diunduh</span></div></section>
       <h2 class="h-md">Order kamu</h2>
       ${mine.length ? `<div class="order-list">${rows}</div>` : '<div class="empty"><h3>Belum ada order</h3><p>Video pertamamu tinggal isi form.</p><a class="btn" href="/order/new">Buat order pertama</a></div>'}`));
     }
@@ -525,7 +526,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/order/new' && req.method === 'GET') {
       if (!user) return redirect(res, '/login');
       return sendHtml(res, 200, layout('Order baru', user, `<div class="page-head"><div><span class="kicker">Order baru</span><h1>Tulis ordermu.</h1></div></div><div class="card form-block">
-      <p class="muted">Saldo ${user.credits} kredit · maks ${MAX_ACTIVE} order aktif · TTS server ${TTS_COST} kredit, VO sendiri gratis.</p>
+      <p class="muted">Saldo ${user.credits} kredit · maks ${MAX_ACTIVE} order aktif · generate video ${VIDEO_COST} kredit, TTS server +${TTS_COST} kredit.</p>
       <form method="post" action="/order" enctype="multipart/form-data">
         <div class="field"><label>Topik / naskah</label><textarea name="topic" required maxlength="4000" placeholder="Contoh: Fakta unik tentang kopi, gaya santai, 45 detik..."></textarea></div>
         <div class="field"><label>Template</label>
@@ -542,8 +543,8 @@ const server = http.createServer(async (req, res) => {
         <div class="field"><label>Rasio</label>
           <select name="ratio"><option value="9:16">9:16 — vertikal (Shorts/Reels/TikTok)</option><option value="16:9">16:9 — horizontal (YouTube)</option><option value="1:1">1:1 — persegi</option></select></div>
         <div class="field"><label>Voice-over</label>
-          <label class="radio"><input type="radio" name="voType" value="upload" checked><span><b>VO sendiri (0 kredit)</b><br><span class="muted">Upload file audio di bawah.</span></span></label>
-          <label class="radio"><input type="radio" name="voType" value="tts"><span><b>TTS server (${TTS_COST} kredit)</b><br><span class="muted">Dibuatkan admin dari naskahmu (demo: belum otomatis).</span></span></label>
+          <label class="radio"><input type="radio" name="voType" value="upload" checked><span><b>VO sendiri (total ${VIDEO_COST} kredit)</b><br><span class="muted">Upload file audio di bawah.</span></span></label>
+          <label class="radio"><input type="radio" name="voType" value="tts"><span><b>TTS server (total ${VIDEO_COST + TTS_COST} kredit)</b><br><span class="muted">Dibuatkan admin dari naskahmu (dibuatkan admin).</span></span></label>
         </div>
         <div class="field"><label>File VO (mp3/wav/m4a/ogg, maks 50 MB — wajib bila VO sendiri)</label>
         <input type="file" name="voFile" accept="audio/*,.mp3,.wav,.m4a,.ogg"></div>
@@ -575,16 +576,15 @@ const server = http.createServer(async (req, res) => {
         if (!['.mp3', '.wav', '.m4a', '.ogg', '.aac', '.flac'].includes(ext)) return errorPage(res, user, 400, 'Format VO harus mp3/wav/m4a/ogg/aac/flac.');
         voFileName = ext;
       }
-      if (voType === 'tts') {
-        if (user.credits < TTS_COST) return errorPage(res, user, 402, `Kredit tidak cukup: TTS butuh ${TTS_COST}, saldomu ${user.credits}.`);
-        user.credits -= TTS_COST;
-      }
+      const creditCharged = VIDEO_COST + (voType === 'tts' ? TTS_COST : 0);
+      if (user.credits < creditCharged) return errorPage(res, user, 402, `Kredit tidak cukup: order ini butuh ${creditCharged} kredit (video ${VIDEO_COST}${voType === 'tts' ? ` + TTS ${TTS_COST}` : ''}), saldomu ${user.credits}.`);
+      user.credits -= creditCharged;
       const id = 'NS-' + (++db.seq);
       const order = {
         id, username: user.username, topic, template, templateDesc, brandName, brandHandle, ratio, voType, notes,
         status: 'menunggu', createdAt: Date.now(), voFile: null, resultFile: null, resultLink: null,
         uploadToken: null, tokenHash: null, tokenExpires: null, tokenUsed: false,
-        ttsCharged: voType === 'tts' ? TTS_COST : 0, refunded: false
+        ttsCharged: voType === 'tts' ? TTS_COST : 0, creditCharged, refunded: false
       };
       if (voType === 'upload') {
         order.voFile = id + voFileName;
@@ -651,7 +651,7 @@ const server = http.createServer(async (req, res) => {
       </form>` : ''}
       ${['menunggu', 'diproses'].includes(o.status) ? `
       <h2>Tandai gagal</h2>
-      <form method="post" action="/admin/fail/${o.id}"><button class="btn danger" type="submit">Gagal${o.ttsCharged ? ` + refund ${o.ttsCharged} kredit` : ''}</button></form>` : ''}
+      <form method="post" action="/admin/fail/${o.id}"><button class="btn danger" type="submit">Gagal${(o.creditCharged ?? o.ttsCharged) ? ` + refund ${o.creditCharged ?? o.ttsCharged} kredit` : ''}</button></form>` : ''}
       <p style="margin-top:24px"><a href="/admin">← Kembali ke antrean</a></p>`));
     }
     const claimM = /^\/admin\/claim\/(NS-\d+)$/.exec(p);

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, navigate } from "../lib/router";
-import { STATUS_CLASS, STATUS_LABEL, TTS_COST, fmtTime, useStore } from "../lib/store";
+import { STATUS_CLASS, STATUS_LABEL, TTS_COST, VIDEO_COST, fmtTime, useStore } from "../lib/store";
 import type { Status } from "../lib/store";
 import { Counter, Empty, Go } from "../components/ui";
 import { Page } from "../components/Layout";
@@ -47,7 +47,7 @@ export default function Dashboard() {
           <div className="num">
             <Counter to={user.credits} duration={900} />
           </div>
-          <p className="bnote">VO sendiri 0 kredit · TTS server {TTS_COST} kredit</p>
+          <p className="bnote">Video {VIDEO_COST} kredit · TTS server +{TTS_COST} kredit</p>
         </div>
         <div className="panel stat">
           <span className="eyebrow">Order aktif</span>

@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { navigate } from "../lib/router";
-import { MAX_ACTIVE, TTS_COST, useStore } from "../lib/store";
+import { MAX_ACTIVE, TTS_COST, VIDEO_COST, useStore } from "../lib/store";
 import type { NewOrderInput, TemplateKey, VoType } from "../lib/store";
 import { useToast } from "../lib/toast";
 import { Go, ICONS, Icon } from "../components/ui";
@@ -48,7 +48,7 @@ export default function OrderNew() {
     return null;
   }
   const set = <K extends keyof NewOrderInput>(k: K, v: NewOrderInput[K]) => setF((s) => ({ ...s, [k]: v }));
-  const cost = f.voType === "tts" ? TTS_COST : 0;
+  const cost = VIDEO_COST + (f.voType === "tts" ? TTS_COST : 0);
   const after = user.credits - cost;
   const active = activeCount(user.username);
 
@@ -186,8 +186,8 @@ export default function OrderNew() {
             </h3>
             {(
               [
-                ["upload", "VO sendiri (0 kredit)", "Upload file audio di bawah."],
-                ["tts", `TTS server (${TTS_COST} kredit)`, "Dibuatkan admin dari naskahmu."],
+                ["upload", `VO sendiri (total ${VIDEO_COST} kredit)`, "Upload file audio di bawah."],
+                ["tts", `TTS server (total ${VIDEO_COST + TTS_COST} kredit)`, "Dibuatkan admin dari naskahmu."],
               ] as [VoType, string, string][]
             ).map(([k, t, d]) => (
               <label key={k} className={`choice ${f.voType === k ? "on" : ""}`}>
@@ -273,8 +273,18 @@ export default function OrderNew() {
               <b>{f.voType === "tts" ? "TTS server" : "VO sendiri"}</b>
             </div>
             <div className="sum-row">
+              <span>Generate video</span>
+              <b>{VIDEO_COST} kredit</b>
+            </div>
+            {f.voType === "tts" && (
+              <div className="sum-row">
+                <span>TTS server</span>
+                <b>+{TTS_COST} kredit</b>
+              </div>
+            )}
+            <div className="sum-row">
               <span>Biaya order</span>
-              {cost === 0 ? <b className="free">GRATIS</b> : <b>{cost} kredit</b>}
+              <b>{cost} kredit</b>
             </div>
             <div className="sum-row total">
               <span>Sisa saldo</span>
@@ -286,7 +296,7 @@ export default function OrderNew() {
                 Order aktif: {active}/{MAX_ACTIVE}. Dikerjakan manual oleh admin sesuai antrean.
               </span>
             </div>
-            {after < 0 && <p className="err">Saldo kredit tidak cukup untuk TTS. Pilih VO sendiri.</p>}
+            {after < 0 && <p className="err">Saldo kredit tidak cukup untuk order ini.</p>}
             {err && <p className="err">{err}</p>}
             <button className="btn btn-lg btn-block btn-halo" type="submit" disabled={after < 0 || busy} style={{ marginTop: 18 }}>
               <Go>{busy ? "Mengirim…" : "Submit ke antrean"}</Go>

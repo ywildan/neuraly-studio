@@ -212,7 +212,7 @@ export function AdminOrder({ id }: { id: string }) {
             <button
               className="btn btn-danger btn-noico"
               disabled={busy}
-              onClick={() => run(() => fail(o.id), o.voType === "tts" ? "Order ditandai gagal — kredit TTS dikembalikan." : "Order ditandai gagal.")}
+              onClick={() => run(() => fail(o.id), "Order ditandai gagal — kredit dikembalikan penuh.")}
             >
               Tandai gagal
             </button>

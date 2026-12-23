@@ -1,5 +1,5 @@
 import { Link, navigate } from "../lib/router";
-import { STATUS_CLASS, STATUS_LABEL, TEMPLATE_LABEL, TTS_COST, fmtTime, useStore } from "../lib/store";
+import { STATUS_CLASS, STATUS_LABEL, TEMPLATE_LABEL, TTS_COST, VIDEO_COST, fmtTime, useStore } from "../lib/store";
 import { BackArrow, Go, ICONS, Icon, PlayIcon } from "../components/ui";
 import { Page } from "../components/Layout";
 import NotFound from "./NotFound";
@@ -29,7 +29,7 @@ export default function OrderDetail({ id }: { id: string }) {
     },
     {
       t: failed ? "Gagal" : "Selesai",
-      d: failed ? (o.refunded ? `Kredit TTS ${TTS_COST} dikembalikan` : "Order dibatalkan admin") : o.doneAt ? fmtTime(o.doneAt) : "Video siap diunduh",
+      d: failed ? (o.refunded ? `Kredit ${o.creditCharged ?? (o.voType === "tts" ? VIDEO_COST + TTS_COST : VIDEO_COST)} dikembalikan` : "Order dibatalkan admin") : o.doneAt ? fmtTime(o.doneAt) : "Video siap diunduh",
       s: o.status === "selesai" ? "done" : failed ? "bad" : "",
     },
   ];
@@ -89,7 +89,7 @@ export default function OrderDetail({ id }: { id: string }) {
               </div>
               <div>
                 <dt>Voice-over</dt>
-                <dd>{o.voType === "tts" ? `TTS server (${TTS_COST} kredit)` : `Upload · ${o.voFileName || "file audio"}`}</dd>
+                <dd>{o.voType === "tts" ? `TTS server (total ${o.creditCharged ?? VIDEO_COST + TTS_COST} kredit)` : `Upload · ${o.voFileName || "file audio"} (total ${o.creditCharged ?? VIDEO_COST} kredit)`}</dd>
               </div>
               {o.notes && (
                 <div>
@@ -143,7 +143,7 @@ export default function OrderDetail({ id }: { id: string }) {
           {failed && (
             <div className="note" style={{ margin: 0 }}>
               <Icon d={ICONS.clock} size={18} />
-              <span>Order gagal dikerjakan. {o.refunded ? `Kredit ${TTS_COST} sudah dikembalikan.` : ""}</span>
+              <span>Order gagal dikerjakan. {o.refunded ? `Kredit ${o.creditCharged ?? (o.voType === "tts" ? VIDEO_COST + TTS_COST : VIDEO_COST)} sudah dikembalikan.` : ""}</span>
             </div>
           )}
           <Link className="btn btn-ghost btn-block" to="/order/new">
