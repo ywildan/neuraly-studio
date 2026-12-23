@@ -1,0 +1,758 @@
+// Neuraly Studio — backend satu file, Node.js stdlib saja
+// Jalankan: node server.js   (PORT & DATA_DIR bisa diatur via env)
+'use strict';
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { URL } = require('url');
+
+const PORT = parseInt(process.env.PORT || '3210', 10);
+const HOST = process.env.HOST || '127.0.0.1';
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
+const VO_DIR = path.join(UPLOAD_DIR, 'vo');
+const RESULT_DIR = path.join(UPLOAD_DIR, 'results');
+const DB_FILE = path.join(DATA_DIR, 'db.json');
+const ADMIN_USER = process.env.ADMIN_USER || 'admin-demo';
+const ADMIN_PASS = process.env.ADMIN_PASS || '';
+const DEMO_USER = process.env.DEMO_USER || 'demo';
+const DEMO_PASS = process.env.DEMO_PASS || '';
+const START_CREDITS = 10;
+const TTS_COST = 3;
+const MAX_ACTIVE = 3;
+const MAX_RESULT_BYTES = 200 * 1024 * 1024;
+const MAX_VO_BYTES = 50 * 1024 * 1024;
+const TOKEN_TTL_MS = 6 * 60 * 60 * 1000;
+
+for (const d of [DATA_DIR, UPLOAD_DIR, VO_DIR, RESULT_DIR]) fs.mkdirSync(d, { recursive: true });
+
+// ---------- DB ----------
+let db;
+function loadDb() {
+  try { db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); }
+  catch { db = { users: [], orders: [], sessions: {}, seq: 1000 }; }
+  if (!db.sessions) db.sessions = {};
+}
+function saveDb() {
+  const tmp = DB_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
+  fs.renameSync(tmp, DB_FILE);
+}
+loadDb();
+
+function hashPassword(pw) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(pw, salt, 64).toString('hex');
+  return salt + ':' + hash;
+}
+function verifyPassword(pw, stored) {
+  const [salt, hash] = String(stored || '').split(':');
+  if (!salt || !hash) return false;
+  const calc = crypto.scryptSync(pw, salt, 64);
+  const orig = Buffer.from(hash, 'hex');
+  return orig.length === calc.length && crypto.timingSafeEqual(orig, calc);
+}
+function findUser(username) { return db.users.find(u => u.username === username); }
+function seedUser(username, password, isAdmin) {
+  if (!findUser(username)) {
+    db.users.push({ username, passHash: hashPassword(password), credits: START_CREDITS, isAdmin: !!isAdmin, createdAt: Date.now() });
+    saveDb();
+  }
+}
+if (ADMIN_PASS) seedUser(ADMIN_USER, ADMIN_PASS, true);
+if (DEMO_PASS) seedUser(DEMO_USER, DEMO_PASS, false);
+
+// ---------- helpers ----------
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const sha256 = s => crypto.createHash('sha256').update(s).digest('hex');
+function fmtTime(ts) {
+  return new Date(ts).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) + ' WIB';
+}
+const STATUS_LABEL = { menunggu: 'Menunggu antrean', diproses: 'Sedang diproses', selesai: 'Selesai', gagal: 'Gagal' };
+const TEMPLATE_LABEL = {
+  andalan: 'Creative Suite Reimagined — Bold Creative Editorial (template editorial universal)',
+  app: 'Template dari app',
+  sendiri: 'Template sendiri (deskripsi user)'
+};
+const TEMPLATE_ANDALAN_DESC = 'Shorts vertikal 9:16 1080×1920 60FPS, 50–65 detik mengikuti VO. Motion-design editorial 2D: mockup/kartu dummy bergerak mengikuti narasi (bukan slideshow/3D). Palet ink black / deep charcoal / warm canvas / vivid coral / cobalt blue / acid lime. Headline display besar saja, tanpa subtitle penuh, tanpa progress bar. 5 scene: hook → penjelasan inti → detail/spek/batas → syarat & risiko jujur → penutup CTA subscribe.';
+
+function parseCookies(req) {
+  const out = {};
+  for (const part of String(req.headers.cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return out;
+}
+function currentUser(req) {
+  const token = parseCookies(req).ns_session;
+  if (!token) return null;
+  const sess = db.sessions[sha256(token)];
+  if (!sess || sess.expires < Date.now()) return null;
+  return findUser(sess.username) || null;
+}
+function createSession(res, username) {
+  const token = crypto.randomBytes(32).toString('hex');
+  db.sessions[sha256(token)] = { username, expires: Date.now() + 7 * 24 * 3600 * 1000 };
+  saveDb();
+  res.setHeader('Set-Cookie', `ns_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${7 * 24 * 3600}`);
+}
+function destroySession(req, res) {
+  const token = parseCookies(req).ns_session;
+  if (token) { delete db.sessions[sha256(token)]; saveDb(); }
+  res.setHeader('Set-Cookie', 'ns_session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0');
+}
+
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = []; let size = 0;
+    req.on('data', c => {
+      size += c.length;
+      if (size > limit) { reject(Object.assign(new Error('Body terlalu besar'), { status: 413 })); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+// Parser multipart sederhana: mengembalikan { fields:{}, files:{name:{filename,contentType,data}} }
+function parseMultipart(buf, contentType) {
+  const m = /boundary=(?:"([^"]+)"|([^;]+))/.exec(contentType || '');
+  if (!m) throw Object.assign(new Error('multipart boundary tidak ditemukan'), { status: 400 });
+  const boundary = Buffer.from('--' + (m[1] || m[2]).trim());
+  const fields = {}, files = {};
+  let pos = buf.indexOf(boundary);
+  while (pos !== -1) {
+    let start = pos + boundary.length;
+    if (buf[start] === 45 && buf[start + 1] === 45) break; // -- penutup
+    if (buf[start] === 13 && buf[start + 1] === 10) start += 2;
+    const headerEnd = buf.indexOf('\r\n\r\n', start);
+    if (headerEnd === -1) break;
+    const header = buf.slice(start, headerEnd).toString('utf8');
+    const dataStart = headerEnd + 4;
+    let next = buf.indexOf(boundary, dataStart);
+    if (next === -1) break;
+    let dataEnd = next;
+    if (buf[dataEnd - 2] === 13 && buf[dataEnd - 1] === 10) dataEnd -= 2;
+    const nameM = /name="([^"]+)"/.exec(header);
+    const fileM = /filename="([^"]*)"/.exec(header);
+    const typeM = /content-type:\s*([^\r\n]+)/i.exec(header);
+    if (nameM) {
+      const data = buf.slice(dataStart, dataEnd);
+      if (fileM && fileM[1]) files[nameM[1]] = { filename: fileM[1], contentType: typeM ? typeM[1].trim() : '', data };
+      else if (!fileM) fields[nameM[1]] = data.toString('utf8');
+    }
+    pos = next;
+  }
+  return { fields, files };
+}
+async function parseForm(req, limit) {
+  const ct = req.headers['content-type'] || '';
+  const buf = await readBody(req, limit);
+  if (ct.includes('multipart/form-data')) return parseMultipart(buf, ct);
+  const fields = {};
+  for (const [k, v] of new URLSearchParams(buf.toString('utf8'))) fields[k] = v;
+  return { fields, files: {} };
+}
+
+// ---------- HTML ----------
+function layout(title, user, body, wide) {
+  const nav = user
+    ? `<a href="/dashboard">Dashboard</a><a href="/order/new">Order baru</a>${user.isAdmin ? '<a href="/admin">Panel Admin</a>' : ''}<span class="pill-credit">${esc(user.username)} · ${user.credits} kredit</span><form method="post" action="/logout" class="inline"><button class="linkbtn" type="submit">Keluar</button></form>`
+    : `<a href="/login">Masuk</a><a class="btn btn-sm" href="/register">Daftar gratis</a>`;
+  return `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)} — Neuraly Studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=JetBrains+Mono:wght@500;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/style.css">
+<style>
+.inline{display:inline}.linkbtn{background:none;border:0;color:var(--lime);cursor:pointer;font:inherit;font-weight:600;padding:0}
+h1{font-family:var(--font-display);text-transform:uppercase;line-height:.95;letter-spacing:-.02em}h2{font-family:var(--font-display);text-transform:uppercase;line-height:1;margin:36px 0 14px}.page-head h1{font-size:clamp(2.2rem,9vw,4rem);margin:6px 0 0}img,video{max-width:100%}
+.badge{display:inline-block;padding:3px 11px;border-radius:999px;font-size:12.5px;font-weight:700}
+.b-menunggu{background:rgba(255,197,61,.16);color:#ffc53d}.b-diproses{background:rgba(47,91,255,.2);color:#8fb0ff}
+.b-selesai{background:rgba(198,255,61,.16);color:var(--lime)}.b-gagal{background:rgba(255,90,60,.16);color:#ff8a70}
+.radio{display:flex;gap:12px;align-items:flex-start;background:var(--charcoal);border:1.5px solid var(--line);border-radius:16px;padding:16px;margin:10px 0;cursor:pointer}
+.radio:has(input:checked){border-color:var(--lime);box-shadow:0 0 0 1px var(--lime)}
+.radio input{margin-top:4px;accent-color:var(--lime);width:18px;height:18px;flex:none}
+.field{margin:18px 0}.field>label{display:block;font-weight:700;margin-bottom:8px}
+.field input[type=text],.field input[type=password],.field textarea,.field select{width:100%;background:var(--ink);border:1.5px solid var(--line);color:var(--canvas);border-radius:14px;padding:13px 15px;font:inherit;font-size:16px;box-shadow:inset 0 3px 8px rgba(0,0,0,.55)}
+.field textarea{min-height:110px}.field input[type=file]{color:var(--canvas-dim);font:inherit}
+.alert{background:rgba(255,197,61,.1);border:1.5px solid rgba(255,197,61,.45);color:#ffe1a0;border-radius:16px;padding:14px 18px;margin:18px 0}
+.alert.error{background:rgba(255,90,60,.1);border-color:rgba(255,90,60,.5);color:#ffb59f}
+.alert.ok{background:rgba(198,255,61,.1);border-color:rgba(198,255,61,.45);color:#e4ffb0}
+textarea.pkg{min-height:300px;font-family:var(--font-mono);font-size:13px;width:100%;background:var(--ink);color:var(--canvas);border:1.5px solid var(--line);border-radius:14px;padding:14px}
+table{width:100%;border-collapse:collapse;margin-top:16px}th,td{padding:12px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.price{font-family:var(--font-display);font-size:30px;color:var(--lime)}
+.btn.danger{background:var(--coral);color:#fff}
+</style></head><body>
+<div style="background:var(--cobalt);color:#fff;font-family:var(--font-mono);font-size:.78rem;text-align:center;padding:8px 14px">DEMO — antrean dikerjakan manual oleh admin · kredit demo tidak bisa dibeli/diuangkan</div>
+<header class="site-header has-pill"><div class="container bar"><a class="logo" href="/"><span class="mk">N</span>Neuraly<em>Studio</em></a><button class="btn btn-ghost btn-sm nav-toggle" id="navToggle" aria-expanded="false" aria-controls="nav">Menu</button><nav class="nav" id="nav" aria-label="Navigasi utama">${nav}</nav></div></header>
+<main>${wide ? body : `<div class="container" style="padding-top:10px;padding-bottom:70px">${body}</div>`}</main>
+<footer class="site-footer"><div class="container foot"><div class="foot-big" aria-hidden="true">Neuraly<br>Studio</div><div class="links"><a href="/">Beranda</a><a href="/dashboard">Dashboard</a><a href="/order/new">Order baru</a><a href="/admin">Panel admin</a></div><p class="mono">Neuraly Studio — versi DEMO, order dikerjakan manual oleh admin.</p></div></footer>
+<script>var t=document.getElementById('navToggle'),n=document.getElementById('nav');if(t&&n){t.onclick=function(){var o=n.classList.toggle('open');t.setAttribute('aria-expanded',o);t.textContent=o?'Tutup':'Menu';};}</script>
+</body></html>`;
+}
+function sendHtml(res, status, html) {
+  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end(html);
+}
+function redirect(res, to) { res.writeHead(303, { Location: to }); res.end(); }
+function sendJson(res, status, obj) {
+  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(obj));
+}
+function errorPage(res, user, status, msg) {
+  sendHtml(res, status, layout('Error', user, `<div class="alert error">${esc(msg)}</div><p><a href="/">← Kembali</a></p>`));
+}
+
+// ---------- domain ----------
+function queuePosition(order) {
+  if (order.status !== 'menunggu') return null;
+  const waiting = db.orders.filter(o => o.status === 'menunggu').sort((a, b) => a.createdAt - b.createdAt);
+  return waiting.findIndex(o => o.id === order.id) + 1;
+}
+function publicBase(req) {
+  const proto = req.headers['x-forwarded-proto'] || 'http';
+  return `${proto}://${req.headers.host}`;
+}
+function masterPromptPackage(req, order) {
+  const base = publicBase(req);
+  const brandLine = order.brandName
+    ? `Branding video: tampilkan nama kanal "${order.brandName}"${order.brandHandle ? ` (${order.brandHandle})` : ''} di pojok layar setiap scene, dan CTA subscribe diarahkan ke kanal itu. DILARANG menampilkan nama kanal/brand lain apa pun di dalam video.`
+    : `Branding video: JANGAN tampilkan nama kanal/brand apa pun di dalam video (termasuk "Info Menarik" dan "Neuraly Studio"). Pojok layar bersih, CTA subscribe generik tanpa nama kanal.`;
+  const voLine = order.voType === 'upload'
+    ? `Voice-over: file audio dari user, unduh di ${base}/api/orders/${order.id}/vo?token=${order.uploadToken}`
+    : `Voice-over: buat TTS dari naskah di bawah (permintaan TTS server, dieksekusi admin/worker).`;
+  return `PAKET ORDER NEURALY STUDIO ${order.id}
+======================================
+Topik / naskah:
+${order.topic}
+
+Template: ${TEMPLATE_LABEL[order.template] || order.template}${order.template === 'andalan' ? `\nSpesifikasi template:\n${TEMPLATE_ANDALAN_DESC}` : ''}${order.template === 'sendiri' && order.templateDesc ? `\nDeskripsi template dari user:\n${order.templateDesc}` : ''}
+Rasio video: ${order.ratio}
+${brandLine}
+${voLine}
+Catatan user: ${order.notes || '-'}
+
+TUGAS:
+1. Buat/render video sesuai topik, template, dan rasio di atas. Pakai voice-over sesuai keterangan.
+2. Hasil akhir WAJIB file MP4.
+3. Kirim hasil render ke server Neuraly Studio dengan perintah ini (token sekali pakai, kedaluwarsa ${fmtTime(order.tokenExpires)}):
+
+curl -X POST "${base}/api/orders/${order.id}/result" -H "x-upload-token: ${order.uploadToken}" -F "file=@hasil.mp4;type=video/mp4"
+
+4. Kalau upload gagal/tidak bisa curl, cetak link unduhan hasil render di akhir jawaban agar admin bisa memasangnya manual.
+Jangan membagikan token di atas ke siapa pun.`;
+}
+
+
+// ---------- API JSON (UI React) ----------
+function publicUser(u) { return u ? { username: u.username, credits: u.credits, isAdmin: !!u.isAdmin } : null; }
+function publicOrder(o) {
+  return {
+    id: o.id, username: o.username, topic: o.topic, template: o.template,
+    templateDesc: o.templateDesc || '', brandName: o.brandName || '', brandHandle: o.brandHandle || '',
+    ratio: o.ratio, voType: o.voType, voFileName: o.voFile || '', notes: o.notes || '',
+    status: o.status, createdAt: o.createdAt, claimedAt: o.claimedAt || null,
+    doneAt: o.doneAt || null, refunded: !!o.refunded, hasResult: !!o.resultFile,
+    resultLink: o.resultLink || '', queuePosition: queuePosition(o),
+    tokenExpires: o.status === 'diproses' ? (o.tokenExpires || null) : null,
+  };
+}
+async function readJson(req) {
+  const buf = await readBody(req, 1024 * 1024);
+  try { return JSON.parse(buf.toString('utf8') || '{}'); } catch { return {}; }
+}
+function apiError(res, status, msg) { return sendJson(res, status, { ok: false, error: msg }); }
+// Buat order dari fields+files terparse. Mengembalikan order atau melempar {status,message}.
+function createOrder(user, fields, files) {
+  const topic = String(fields.topic || '').trim();
+  const template = ['andalan', 'app', 'sendiri'].includes(fields.template) ? fields.template : 'andalan';
+  const templateDesc = String(fields.templateDesc || '').trim();
+  const brandName = String(fields.brandName || '').trim().slice(0, 80);
+  const brandHandle = String(fields.brandHandle || '').trim().slice(0, 40);
+  const ratio = ['9:16', '16:9', '1:1'].includes(fields.ratio) ? fields.ratio : '9:16';
+  const voType = fields.voType === 'tts' ? 'tts' : 'upload';
+  const notes = String(fields.notes || '').trim();
+  if (!topic) throw Object.assign(new Error('Topik/naskah wajib diisi.'), { status: 400 });
+  if (template === 'sendiri' && !templateDesc) throw Object.assign(new Error('Deskripsi template sendiri wajib diisi.'), { status: 400 });
+  const active = db.orders.filter(o => o.username === user.username && ['menunggu', 'diproses'].includes(o.status)).length;
+  if (active >= MAX_ACTIVE) throw Object.assign(new Error(`Antrean aktifmu sudah ${MAX_ACTIVE}. Tunggu yang berjalan selesai dulu.`), { status: 429 });
+  let voExt = null;
+  if (voType === 'upload') {
+    const f = files.voFile;
+    if (!f || !f.data.length) throw Object.assign(new Error('File VO wajib diupload bila memilih VO sendiri.'), { status: 400 });
+    if (f.data.length > MAX_VO_BYTES) throw Object.assign(new Error('File VO lebih dari 50 MB.'), { status: 413 });
+    const ext = (path.extname(f.filename) || '.mp3').toLowerCase();
+    if (!['.mp3', '.wav', '.m4a', '.ogg', '.aac', '.flac'].includes(ext)) throw Object.assign(new Error('Format VO harus mp3/wav/m4a/ogg/aac/flac.'), { status: 400 });
+    voExt = ext;
+  }
+  if (voType === 'tts') {
+    if (user.credits < TTS_COST) throw Object.assign(new Error(`Kredit tidak cukup: TTS butuh ${TTS_COST}, saldomu ${user.credits}.`), { status: 402 });
+    user.credits -= TTS_COST;
+  }
+  const id = 'NS-' + (++db.seq);
+  const order = {
+    id, username: user.username, topic, template, templateDesc, brandName, brandHandle, ratio, voType, notes,
+    status: 'menunggu', createdAt: Date.now(), voFile: null, resultFile: null, resultLink: null,
+    uploadToken: null, tokenHash: null, tokenExpires: null, tokenUsed: false,
+    ttsCharged: voType === 'tts' ? TTS_COST : 0, refunded: false,
+  };
+  if (voType === 'upload') {
+    order.voFile = id + voExt;
+    fs.writeFileSync(path.join(VO_DIR, order.voFile), files.voFile.data);
+  }
+  db.orders.push(order);
+  saveDb();
+  return order;
+}
+function claimOrder(o) {
+  if (o.status === 'menunggu') {
+    o.status = 'diproses';
+    o.claimedAt = Date.now();
+    o.uploadToken = crypto.randomBytes(24).toString('hex');
+    o.tokenHash = sha256(o.uploadToken);
+    o.tokenExpires = Date.now() + TOKEN_TTL_MS;
+    o.tokenUsed = false;
+    saveDb();
+  }
+}
+function failOrder(o) {
+  if (['menunggu', 'diproses'].includes(o.status)) {
+    o.status = 'gagal';
+    o.tokenUsed = true; o.uploadToken = null;
+    if (o.ttsCharged && !o.refunded) {
+      const owner = findUser(o.username);
+      if (owner) owner.credits += o.ttsCharged;
+      o.refunded = true;
+    }
+    saveDb();
+  }
+}
+
+// ---------- routes ----------
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  const p = url.pathname;
+  const user = currentUser(req);
+  try {
+    if (p === '/assets/style.css' && req.method === 'GET') {
+      const cssFile = path.join(__dirname, 'public', 'style.css');
+      if (fs.existsSync(cssFile)) {
+        res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'public, max-age=3600' });
+        return fs.createReadStream(cssFile).pipe(res);
+      }
+    }
+    // health
+    if (p === '/hooks/github' && req.method === 'POST') {
+      const secret = process.env.GITHUB_WEBHOOK_SECRET || '';
+      const raw = await readBody(req, 1024 * 1024);
+      const sig = String(req.headers['x-hub-signature-256'] || '');
+      const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(raw).digest('hex');
+      const okSig = secret && sig.length === expected.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
+      if (!okSig) return sendJson(res, 401, { ok: false, error: 'signature tidak valid' });
+      let payload = {}; try { payload = JSON.parse(raw.toString('utf8')); } catch {}
+      if (payload.ref && payload.ref !== 'refs/heads/main') return sendJson(res, 200, { ok: true, skipped: payload.ref });
+      const { spawn } = require('child_process');
+      const child = spawn('bash', [path.join(__dirname, 'deploy.sh')], { detached: true, stdio: 'ignore', cwd: __dirname });
+      child.unref();
+      return sendJson(res, 202, { ok: true, deploy: 'started' });
+    }
+    if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'neuraly-studio', orders: db.orders.length });
+
+    // ---------- API JSON untuk UI React ----------
+    if (p === '/api/bootstrap' && req.method === 'GET') {
+      const orders = !user ? [] : (user.isAdmin ? db.orders : db.orders.filter(o => o.username === user.username));
+      return sendJson(res, 200, { ok: true, user: publicUser(user), orders: orders.map(publicOrder) });
+    }
+    if (p === '/api/auth/login' && req.method === 'POST') {
+      const body = await readJson(req);
+      const u = findUser(String(body.username || '').trim());
+      if (!u || !verifyPassword(String(body.password || ''), u.passHash)) return apiError(res, 401, 'Username atau password salah.');
+      createSession(res, u.username);
+      return sendJson(res, 200, { ok: true, admin: !!u.isAdmin, user: publicUser(u) });
+    }
+    if (p === '/api/auth/register' && req.method === 'POST') {
+      const body = await readJson(req);
+      const username = String(body.username || '').trim();
+      const password = String(body.password || '');
+      if (!/^[A-Za-z0-9_.-]{3,32}$/.test(username)) return apiError(res, 400, 'Username tidak valid (3–32 karakter: huruf, angka, _ . -).');
+      if (password.length < 6) return apiError(res, 400, 'Password minimal 6 karakter.');
+      if (findUser(username)) return apiError(res, 409, 'Username sudah dipakai.');
+      const nu = { username, passHash: hashPassword(password), credits: START_CREDITS, isAdmin: false, createdAt: Date.now() };
+      db.users.push(nu); saveDb();
+      createSession(res, username);
+      return sendJson(res, 200, { ok: true, user: publicUser(nu) });
+    }
+    if (p === '/api/auth/logout' && req.method === 'POST') {
+      destroySession(req, res);
+      return sendJson(res, 200, { ok: true });
+    }
+    if (p === '/api/orders' && req.method === 'POST') {
+      if (!user) return apiError(res, 401, 'Silakan masuk dulu.');
+      const { fields, files } = await parseForm(req, MAX_VO_BYTES + 1024 * 1024);
+      try {
+        const order = createOrder(user, fields, files);
+        return sendJson(res, 200, { ok: true, id: order.id, order: publicOrder(order) });
+      } catch (e) { return apiError(res, e.status || 400, e.message); }
+    }
+    const apiAdminM = /^\/api\/admin\/orders\/(NS-\d+)\/(claim|fail|fallback|package)$/.exec(p);
+    if (apiAdminM) {
+      if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
+      const o = db.orders.find(x => x.id === apiAdminM[1]);
+      if (!o) return apiError(res, 404, 'Order tidak ditemukan.');
+      const action = apiAdminM[2];
+      if (action === 'package' && req.method === 'GET') {
+        if (o.status !== 'diproses' || !o.uploadToken || o.tokenUsed) return apiError(res, 409, 'Paket hanya tersedia saat order diproses dan token belum dipakai.');
+        return sendJson(res, 200, { ok: true, package: masterPromptPackage(req, o) });
+      }
+      if (action === 'claim' && req.method === 'POST') { claimOrder(o); return sendJson(res, 200, { ok: true, order: publicOrder(o) }); }
+      if (action === 'fail' && req.method === 'POST') { failOrder(o); return sendJson(res, 200, { ok: true, order: publicOrder(o) }); }
+      if (action === 'fallback' && req.method === 'POST') {
+        const body = await readJson(req);
+        const link = String(body.link || '').trim();
+        if (!/^https?:\/\//.test(link)) return apiError(res, 400, 'Link harus diawali http:// atau https://');
+        if (o.status !== 'diproses') return apiError(res, 409, 'Order tidak dalam status diproses.');
+        o.resultLink = link; o.status = 'selesai'; o.doneAt = Date.now();
+        o.tokenUsed = true; o.uploadToken = null; saveDb();
+        return sendJson(res, 200, { ok: true, order: publicOrder(o) });
+      }
+      return apiError(res, 405, 'Metode tidak didukung.');
+    }
+    // SPA React (hasil build singlefile) untuk semua GET halaman
+    if (req.method === 'GET' && !p.startsWith('/api/') && !/^\/orders\/NS-\d+\/download$/.test(p) && !/^\/admin\/vo\/NS-\d+$/.test(p)) {
+      const appFile = path.join(__dirname, 'public', 'app.html');
+      if (fs.existsSync(appFile)) {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+        return fs.createReadStream(appFile).pipe(res);
+      }
+    }
+
+    // landing
+    if (p === '/' && req.method === 'GET') {
+      return sendHtml(res, 200, layout('Beranda', user, `
+      <section class="hero"><div class="container hero-grid"><div>
+        <div class="hero-title"><span class="sticker s1">Tanpa edit sendiri</span>
+        <h1 class="h-xl">Ide jadi <span class="hl-lime">video.</span><br>Kamu <span class="mark">santai.</span></h1></div>
+        <p class="lead">Kirim topik atau naskah, pilih template dan rasio, pakai voice-over sendiri atau TTS dari server kami. Kami yang garap sampai siap upload, hasilnya muncul di dashboard-mu.</p>
+        <p><a class="btn btn-lg" href="${user ? '/order/new' : '/register'}">${user ? 'Buat order' : 'Daftar & dapat 10 kredit gratis'} →</a></p>
+      </div>
+      <div class="phone-wrap" aria-hidden="true"><div class="phone"><div class="phone-screen">
+        <span class="scene-tag">Scene 1 · Hook</span>
+        <div class="hd">Satu ide.<br><span>Satu video.</span></div>
+        <div class="dummy"></div>
+        <div class="handle">Nama Kanal Kamu · @handlekamu</div>
+      </div></div>
+      <span class="sticker lime p1">9:16 · 60 FPS</span><span class="sticker cobalt p2">Siap Shorts</span></div>
+      </div><div class="marquee" aria-hidden="true"><div class="track"><span>Topik jadi video</span><span>Voice-over sendiri atau TTS</span><span>Bayar pakai kredit</span><span>Unduh MP4</span><span>Untuk kanal apa pun</span><span>Topik jadi video</span><span>Voice-over sendiri atau TTS</span><span>Bayar pakai kredit</span><span>Unduh MP4</span><span>Untuk kanal apa pun</span></div></div></section>
+      <section class="section"><div class="container"><div class="section-head"><span class="kicker">Cara kerja</span><h2 class="h-lg">Tiga langkah.<br>Selesai.</h2></div>
+      <div class="steps">
+        <article class="card step"><span class="num">1</span><h3 class="h-md">Tulis order</h3><p class="muted">Daftar dapat <b>10 kredit</b>. Isi topik/naskah, pilih template dan rasio 9:16 / 16:9 / 1:1. Nama kanal boleh dikosongkan.</p></article>
+        <article class="card step"><span class="num">2</span><h3 class="h-md">Pilih suara</h3><p class="muted">Upload voice-over sendiri (0 kredit) atau TTS server. Order masuk antrean, maks ${MAX_ACTIVE} order aktif.</p></article>
+        <article class="card step"><span class="num">3</span><h3 class="h-md">Unduh MP4</h3><p class="muted">Admin mengerjakan videomu. Begitu status Selesai, tombol unduh muncul di dashboard.</p></article>
+      </div></div></section>
+      <section class="section" style="padding-top:0"><div class="container">
+      <div class="section-head"><span class="kicker">Harga kredit (demo)</span><h2 class="h-lg">Bayar pakai kredit.</h2></div>
+      <div class="price-grid">
+        <div class="card price"><h3 class="h-sm">Order + VO sendiri</h3><div class="amount">0<span style="font-size:1.1rem"> kredit</span></div><p class="muted">Upload file audio voice-over milikmu.</p></div>
+        <div class="card price featured"><h3 class="h-sm">Order + TTS server</h3><div class="amount">${TTS_COST}<span style="font-size:1.1rem"> kredit</span></div><p class="muted">Voice-over dibuatkan dari naskahmu. Gagal = kredit kembali.</p></div>
+        <div class="card price"><h3 class="h-sm">Saldo awal</h3><div class="amount">${START_CREDITS}<span style="font-size:1.1rem"> kredit</span></div><p class="muted">Gratis untuk akun baru selama demo.</p></div>
+      </div></section>` , true));
+    }
+
+    // auth
+    if (p === '/register' && req.method === 'GET') {
+      return sendHtml(res, 200, layout('Daftar', user, `<div class="auth-card card" style="margin:36px auto"><span class="kicker">Mulai gratis</span><h1 class="h-md" style="margin:8px 0 18px">Daftar</h1>
+      <form method="post" action="/register">
+        <div class="field"><label>Username</label><input type="text" name="username" required pattern="[A-Za-z0-9_.-]{3,32}"></div>
+        <div class="field"><label>Password (min. 6 karakter)</label><input type="password" name="password" required minlength="6"></div>
+        <button class="btn btn-block btn-lg" type="submit">Daftar & dapat ${START_CREDITS} kredit</button>
+      </form><p class="muted">Sudah punya akun? <a class="link" href="/login">Masuk</a></p></div>`));
+    }
+    if (p === '/register' && req.method === 'POST') {
+      const { fields } = await parseForm(req, 1024 * 1024);
+      const username = String(fields.username || '').trim();
+      const password = String(fields.password || '');
+      if (!/^[A-Za-z0-9_.-]{3,32}$/.test(username)) return errorPage(res, user, 400, 'Username tidak valid (3–32 karakter: huruf, angka, _ . -).');
+      if (password.length < 6) return errorPage(res, user, 400, 'Password minimal 6 karakter.');
+      if (findUser(username)) return errorPage(res, user, 409, 'Username sudah dipakai.');
+      db.users.push({ username, passHash: hashPassword(password), credits: START_CREDITS, isAdmin: false, createdAt: Date.now() });
+      saveDb();
+      createSession(res, username);
+      return redirect(res, '/dashboard');
+    }
+    if (p === '/login' && req.method === 'GET') {
+      return sendHtml(res, 200, layout('Masuk', user, `<div class="auth-card card" style="margin:36px auto"><span class="kicker">Balik lagi, kreator</span><h1 class="h-md" style="margin:8px 0 18px">Masuk</h1>
+      <form method="post" action="/login">
+        <div class="field"><label>Username</label><input type="text" name="username" required></div>
+        <div class="field"><label>Password</label><input type="password" name="password" required></div>
+        <button class="btn btn-block btn-lg" type="submit">Masuk</button>
+      </form><p class="muted">Belum punya akun? <a class="link" href="/register">Daftar</a></p></div>`));
+    }
+    if (p === '/login' && req.method === 'POST') {
+      const { fields } = await parseForm(req, 1024 * 1024);
+      const u = findUser(String(fields.username || '').trim());
+      if (!u || !verifyPassword(String(fields.password || ''), u.passHash)) {
+        return errorPage(res, user, 401, 'Username atau password salah.');
+      }
+      createSession(res, u.username);
+      return redirect(res, u.isAdmin ? '/admin' : '/dashboard');
+    }
+    if (p === '/logout' && req.method === 'POST') { destroySession(req, res); return redirect(res, '/'); }
+
+    // dashboard user
+    if (p === '/dashboard' && req.method === 'GET') {
+      if (!user) return redirect(res, '/login');
+      const mine = db.orders.filter(o => o.username === user.username).sort((a, b) => b.createdAt - a.createdAt);
+      const rows = mine.map(o => {
+        const pos = queuePosition(o);
+        const result = o.status === 'selesai'
+          ? (o.resultFile ? `<a href="/orders/${o.id}/download">Unduh MP4</a>` : o.resultLink ? `<a href="${esc(o.resultLink)}" target="_blank" rel="noopener">Buka hasil</a>` : '-')
+          : '-';
+        return `<article class="card order"><div><div class="o-top"><span class="o-title">${o.id}</span><span class="badge b-${o.status}">${STATUS_LABEL[o.status]}</span></div>
+        <p style="margin:10px 0">${esc(o.topic.slice(0, 110))}${o.topic.length > 110 ? '…' : ''}</p>
+        <div class="o-meta"><span>${fmtTime(o.createdAt)}</span><span>${esc(o.ratio)}</span><span>VO ${o.voType === 'tts' ? 'TTS server' : 'sendiri'}</span>${pos ? `<span>posisi antrean ${pos}</span>` : ''}</div></div>
+        <div class="o-act">${result !== '-' ? result.replace('>Unduh MP4<',' class="btn btn-sm">Unduh MP4<').replace('>Buka hasil<',' class="btn btn-sm">Buka hasil<') : ''}</div></article>`;
+      }).join('');
+      return sendHtml(res, 200, layout('Dashboard', user, `<div class="page-head"><div><span class="kicker">Dashboard</span><h1>Halo, ${esc(user.username)}!</h1></div><a class="btn btn-lg" href="/order/new">＋ Order baru</a></div>
+      <section class="balance"><div class="balance-card"><span class="kicker" style="color:inherit;opacity:.8">Saldo kredit</span><div class="big">${user.credits}</div><p style="margin:10px 0 0;font-weight:600">VO sendiri 0 kredit · TTS server ${TTS_COST} kredit</p></div><div class="card stat"><span class="kicker">Order aktif</span><b>${mine.filter(o=>['menunggu','diproses'].includes(o.status)).length}</b><span class="muted">antre atau diproses</span></div><div class="card stat"><span class="kicker" style="color:var(--coral)">Video selesai</span><b>${mine.filter(o=>o.status==='selesai').length}</b><span class="muted">siap diunduh</span></div></section>
+      <h2 class="h-md">Order kamu</h2>
+      ${mine.length ? `<div class="order-list">${rows}</div>` : '<div class="empty"><h3>Belum ada order</h3><p>Video pertamamu tinggal isi form.</p><a class="btn" href="/order/new">Buat order pertama</a></div>'}`));
+    }
+
+    // form order
+    if (p === '/order/new' && req.method === 'GET') {
+      if (!user) return redirect(res, '/login');
+      return sendHtml(res, 200, layout('Order baru', user, `<div class="page-head"><div><span class="kicker">Order baru</span><h1>Tulis ordermu.</h1></div></div><div class="card form-block">
+      <p class="muted">Saldo ${user.credits} kredit · maks ${MAX_ACTIVE} order aktif · TTS server ${TTS_COST} kredit, VO sendiri gratis.</p>
+      <form method="post" action="/order" enctype="multipart/form-data">
+        <div class="field"><label>Topik / naskah</label><textarea name="topic" required maxlength="4000" placeholder="Contoh: Fakta unik tentang kopi, gaya santai, 45 detik..."></textarea></div>
+        <div class="field"><label>Template</label>
+          <label class="radio"><input type="radio" name="template" value="andalan" checked><span><b>Creative Suite Reimagined — Bold Creative Editorial</b> <span class="badge b-selesai">andalan</span><br><span class="muted">Template editorial universal untuk kanal apa pun — nama kanal di video mengikuti kolom branding di bawah. Shorts 9:16 1080×1920 60FPS, 50–65 detik mengikuti VO, motion-design editorial 2D (mockup/kartu dummy bergerak mengikuti narasi, bukan slideshow/3D), headline display besar saja tanpa subtitle penuh & tanpa progress bar, 5 scene: hook → penjelasan inti → detail/spek/batas → syarat & risiko jujur → CTA subscribe.</span></span></label>
+          <label class="radio"><input type="radio" name="template" value="app"><span><b>Template dari app</b><br><span class="muted">Pilihan template bawaan Neuraly Studio.</span></span></label>
+          <label class="radio"><input type="radio" name="template" value="sendiri"><span><b>Template sendiri</b><br><span class="muted">Jelaskan gaya visual yang kamu mau di kolom bawah.</span></span></label>
+        </div>
+        <div class="field"><label>Deskripsi template sendiri (isi bila memilih template sendiri)</label>
+        <textarea name="templateDesc" maxlength="2000" placeholder="Contoh: latar gelap, teks besar kuning, potongan cepat tiap 2 detik..."></textarea></div>
+        <div class="field"><label>Nama kanal / brand di video (opsional)</label>
+        <input type="text" name="brandName" maxlength="80" placeholder="Contoh: Fakta Menarik — kosongkan bila video tanpa brand"></div>
+        <div class="field"><label>Handle YouTube (opsional)</label>
+        <input type="text" name="brandHandle" maxlength="40" placeholder="Contoh: @faktamenarik"></div>
+        <div class="field"><label>Rasio</label>
+          <select name="ratio"><option value="9:16">9:16 — vertikal (Shorts/Reels/TikTok)</option><option value="16:9">16:9 — horizontal (YouTube)</option><option value="1:1">1:1 — persegi</option></select></div>
+        <div class="field"><label>Voice-over</label>
+          <label class="radio"><input type="radio" name="voType" value="upload" checked><span><b>VO sendiri (0 kredit)</b><br><span class="muted">Upload file audio di bawah.</span></span></label>
+          <label class="radio"><input type="radio" name="voType" value="tts"><span><b>TTS server (${TTS_COST} kredit)</b><br><span class="muted">Dibuatkan admin dari naskahmu (demo: belum otomatis).</span></span></label>
+        </div>
+        <div class="field"><label>File VO (mp3/wav/m4a/ogg, maks 50 MB — wajib bila VO sendiri)</label>
+        <input type="file" name="voFile" accept="audio/*,.mp3,.wav,.m4a,.ogg"></div>
+        <div class="field"><label>Catatan tambahan</label><textarea name="notes" maxlength="1000" style="min-height:70px"></textarea></div>
+        <button class="btn btn-lg btn-block" type="submit">Submit ke antrean →</button>
+      </form></div>`));
+    }
+    if (p === '/order' && req.method === 'POST') {
+      if (!user) return redirect(res, '/login');
+      const { fields, files } = await parseForm(req, MAX_VO_BYTES + 1024 * 1024);
+      const topic = String(fields.topic || '').trim();
+      const template = ['andalan', 'app', 'sendiri'].includes(fields.template) ? fields.template : 'andalan';
+      const templateDesc = String(fields.templateDesc || '').trim();
+      const brandName = String(fields.brandName || '').trim().slice(0, 80);
+      const brandHandle = String(fields.brandHandle || '').trim().slice(0, 40);
+      const ratio = ['9:16', '16:9', '1:1'].includes(fields.ratio) ? fields.ratio : '9:16';
+      const voType = fields.voType === 'tts' ? 'tts' : 'upload';
+      const notes = String(fields.notes || '').trim();
+      if (!topic) return errorPage(res, user, 400, 'Topik/naskah wajib diisi.');
+      if (template === 'sendiri' && !templateDesc) return errorPage(res, user, 400, 'Deskripsi template sendiri wajib diisi.');
+      const active = db.orders.filter(o => o.username === user.username && ['menunggu', 'diproses'].includes(o.status)).length;
+      if (active >= MAX_ACTIVE) return errorPage(res, user, 429, `Antrean aktifmu sudah ${MAX_ACTIVE}. Tunggu yang berjalan selesai dulu.`);
+      let voFileName = null;
+      if (voType === 'upload') {
+        const f = files.voFile;
+        if (!f || !f.data.length) return errorPage(res, user, 400, 'File VO wajib diupload bila memilih VO sendiri.');
+        if (f.data.length > MAX_VO_BYTES) return errorPage(res, user, 413, 'File VO lebih dari 50 MB.');
+        const ext = (path.extname(f.filename) || '.mp3').toLowerCase();
+        if (!['.mp3', '.wav', '.m4a', '.ogg', '.aac', '.flac'].includes(ext)) return errorPage(res, user, 400, 'Format VO harus mp3/wav/m4a/ogg/aac/flac.');
+        voFileName = ext;
+      }
+      if (voType === 'tts') {
+        if (user.credits < TTS_COST) return errorPage(res, user, 402, `Kredit tidak cukup: TTS butuh ${TTS_COST}, saldomu ${user.credits}.`);
+        user.credits -= TTS_COST;
+      }
+      const id = 'NS-' + (++db.seq);
+      const order = {
+        id, username: user.username, topic, template, templateDesc, brandName, brandHandle, ratio, voType, notes,
+        status: 'menunggu', createdAt: Date.now(), voFile: null, resultFile: null, resultLink: null,
+        uploadToken: null, tokenHash: null, tokenExpires: null, tokenUsed: false,
+        ttsCharged: voType === 'tts' ? TTS_COST : 0, refunded: false
+      };
+      if (voType === 'upload') {
+        order.voFile = id + voFileName;
+        fs.writeFileSync(path.join(VO_DIR, order.voFile), files.voFile.data);
+      }
+      db.orders.push(order);
+      saveDb();
+      return redirect(res, '/dashboard');
+    }
+
+    // unduh hasil (pemilik saja)
+    const dlM = /^\/orders\/(NS-\d+)\/download$/.exec(p);
+    if (dlM && req.method === 'GET') {
+      if (!user) return redirect(res, '/login');
+      const order = db.orders.find(o => o.id === dlM[1]);
+      if (!order || (order.username !== user.username && !user.isAdmin)) return errorPage(res, user, 404, 'Order tidak ditemukan.');
+      if (!order.resultFile) return errorPage(res, user, 404, 'Hasil belum tersedia.');
+      const file = path.join(RESULT_DIR, order.resultFile);
+      if (!fs.existsSync(file)) return errorPage(res, user, 404, 'File hasil tidak ditemukan di server.');
+      res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Disposition': `attachment; filename="${order.id}.mp4"`, 'Content-Length': fs.statSync(file).size });
+      return fs.createReadStream(file).pipe(res);
+    }
+
+    // ---------- admin ----------
+    if (p === '/admin' && req.method === 'GET') {
+      if (!user) return redirect(res, '/login');
+      if (!user.isAdmin) return errorPage(res, user, 403, 'Panel admin hanya untuk akun admin demo.');
+      const orders = [...db.orders].sort((a, b) => a.createdAt - b.createdAt);
+      const rows = orders.map(o => `<tr><td><b>${o.id}</b><br><span class="muted">${fmtTime(o.createdAt)}</span></td>
+        <td>${esc(o.username)}</td><td>${esc(o.topic.slice(0, 70))}${o.topic.length > 70 ? '…' : ''}<br><span class="muted">${esc(o.ratio)} · VO ${o.voType}</span></td>
+        <td><span class="badge b-${o.status}">${STATUS_LABEL[o.status]}</span></td>
+        <td class="acts"><a class="btn btn-sm btn-ghost" href="/admin/order/${o.id}">Detail</a></td></tr>`).join('');
+      return sendHtml(res, 200, layout('Panel Admin', user, `<div class="page-head"><div><span class="kicker">Panel admin</span><h1>Antrean order.</h1></div><span class="admin-tag">Demo</span></div>
+      <div class="alert">Akun admin demo — ganti password sebelum dipakai publik sungguhan.</div>
+      ${orders.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Order</th><th>User</th><th>Topik</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">Antrean kosong.</p>'}`));
+    }
+    const adminOrderM = /^\/admin\/order\/(NS-\d+)$/.exec(p);
+    if (adminOrderM && req.method === 'GET') {
+      if (!user || !user.isAdmin) return errorPage(res, user, 403, 'Khusus admin.');
+      const o = db.orders.find(x => x.id === adminOrderM[1]);
+      if (!o) return errorPage(res, user, 404, 'Order tidak ditemukan.');
+      const pkg = (o.status === 'diproses' && o.uploadToken && !o.tokenUsed)
+        ? `<h2>Paket master prompt (salin ke arena.ai)</h2>
+           <textarea class="pkg" id="pkg" readonly>${esc(masterPromptPackage(req, o))}</textarea>
+           <p><button class="btn btn-sm" onclick="navigator.clipboard.writeText(document.getElementById('pkg').value);this.textContent='Tersalin!'">Salin paket</button></p>`
+        : '';
+      return sendHtml(res, 200, layout('Order ' + o.id, user, `<div class="page-head"><div><span class="kicker">Detail order admin</span><h1>${o.id}</h1></div><span class="badge b-${o.status}">${STATUS_LABEL[o.status]}</span></div>
+      <div class="card">
+        <p><b>User:</b> ${esc(o.username)} · <b>Dibuat:</b> ${fmtTime(o.createdAt)}</p>
+        <p><b>Topik/naskah:</b><br>${esc(o.topic).replace(/\n/g, '<br>')}</p>
+        <p><b>Template:</b> ${esc(TEMPLATE_LABEL[o.template] || o.template)}${o.templateDesc ? `<br>${esc(o.templateDesc).replace(/\n/g, '<br>')}` : ''}</p>
+        <p><b>Rasio:</b> ${esc(o.ratio)} · <b>VO:</b> ${o.voType === 'tts' ? `TTS server (${o.ttsCharged} kredit, dieksekusi admin)` : 'upload user'}${o.voFile ? ` · <a href="/admin/vo/${o.id}">Unduh VO user</a>` : ''}</p>
+        <p><b>Branding:</b> ${o.brandName ? `${esc(o.brandName)}${o.brandHandle ? ` (${esc(o.brandHandle)})` : ''}` : 'tanpa brand (pojok layar bersih)'}</p>
+        <p><b>Catatan:</b> ${esc(o.notes || '-')}</p>
+        ${o.resultLink ? `<p><b>Link hasil:</b> <a href="${esc(o.resultLink)}" target="_blank" rel="noopener">${esc(o.resultLink)}</a></p>` : ''}
+      </div>
+      ${o.status === 'menunggu' ? `<form method="post" action="/admin/claim/${o.id}" style="margin-top:16px"><button class="btn" type="submit">Klaim & kerjakan (status → diproses)</button></form>` : ''}
+      ${pkg}
+      ${o.status === 'diproses' ? `
+      <h2>Fallback: tempel link hasil</h2>
+      <form method="post" action="/admin/fallback/${o.id}">
+        <div class="field"><label>Link hasil render (GetShared/lainnya)</label><input type="text" name="link" required placeholder="https://..."></div>
+        <button class="btn btn-ghost" type="submit">Pasang link & tandai selesai</button>
+      </form>` : ''}
+      ${['menunggu', 'diproses'].includes(o.status) ? `
+      <h2>Tandai gagal</h2>
+      <form method="post" action="/admin/fail/${o.id}"><button class="btn danger" type="submit">Gagal${o.ttsCharged ? ` + refund ${o.ttsCharged} kredit` : ''}</button></form>` : ''}
+      <p style="margin-top:24px"><a href="/admin">← Kembali ke antrean</a></p>`));
+    }
+    const claimM = /^\/admin\/claim\/(NS-\d+)$/.exec(p);
+    if (claimM && req.method === 'POST') {
+      if (!user || !user.isAdmin) return errorPage(res, user, 403, 'Khusus admin.');
+      const o = db.orders.find(x => x.id === claimM[1]);
+      if (!o) return errorPage(res, user, 404, 'Order tidak ditemukan.');
+      claimOrder(o);
+      return redirect(res, '/admin/order/' + o.id);
+    }
+    const fallbackM = /^\/admin\/fallback\/(NS-\d+)$/.exec(p);
+    if (fallbackM && req.method === 'POST') {
+      if (!user || !user.isAdmin) return errorPage(res, user, 403, 'Khusus admin.');
+      const { fields } = await parseForm(req, 1024 * 1024);
+      const o = db.orders.find(x => x.id === fallbackM[1]);
+      if (!o) return errorPage(res, user, 404, 'Order tidak ditemukan.');
+      const link = String(fields.link || '').trim();
+      if (!/^https?:\/\//.test(link)) return errorPage(res, user, 400, 'Link harus diawali http:// atau https://');
+      o.resultLink = link;
+      o.status = 'selesai';
+      o.doneAt = Date.now();
+      o.tokenUsed = true; o.uploadToken = null;
+      saveDb();
+      return redirect(res, '/admin/order/' + o.id);
+    }
+    const failM = /^\/admin\/fail\/(NS-\d+)$/.exec(p);
+    if (failM && req.method === 'POST') {
+      if (!user || !user.isAdmin) return errorPage(res, user, 403, 'Khusus admin.');
+      const o = db.orders.find(x => x.id === failM[1]);
+      if (!o) return errorPage(res, user, 404, 'Order tidak ditemukan.');
+      failOrder(o);
+      return redirect(res, '/admin/order/' + o.id);
+    }
+    const adminVoM = /^\/admin\/vo\/(NS-\d+)$/.exec(p);
+    if (adminVoM && req.method === 'GET') {
+      if (!user || !user.isAdmin) return errorPage(res, user, 403, 'Khusus admin.');
+      const o = db.orders.find(x => x.id === adminVoM[1]);
+      if (!o || !o.voFile) return errorPage(res, user, 404, 'VO tidak ditemukan.');
+      const file = path.join(VO_DIR, o.voFile);
+      if (!fs.existsSync(file)) return errorPage(res, user, 404, 'File VO hilang.');
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="${o.voFile}"`, 'Content-Length': fs.statSync(file).size });
+      return fs.createReadStream(file).pipe(res);
+    }
+
+    // ---------- API hasil render (token sekali pakai per order) ----------
+    const apiVoM = /^\/api\/orders\/(NS-\d+)\/vo$/.exec(p);
+    if (apiVoM && req.method === 'GET') {
+      const o = db.orders.find(x => x.id === apiVoM[1]);
+      const token = url.searchParams.get('token') || req.headers['x-upload-token'] || '';
+      if (!o || !o.voFile || !o.tokenHash || sha256(String(token)) !== o.tokenHash || o.tokenUsed || o.tokenExpires < Date.now()) {
+        return sendJson(res, 403, { ok: false, error: 'token tidak valid/kedaluwarsa' });
+      }
+      const file = path.join(VO_DIR, o.voFile);
+      if (!fs.existsSync(file)) return sendJson(res, 404, { ok: false, error: 'VO tidak ditemukan' });
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': fs.statSync(file).size });
+      return fs.createReadStream(file).pipe(res);
+    }
+    const apiResultM = /^\/api\/orders\/(NS-\d+)\/result$/.exec(p);
+    if (apiResultM && req.method === 'POST') {
+      const o = db.orders.find(x => x.id === apiResultM[1]);
+      if (!o) return sendJson(res, 404, { ok: false, error: 'order tidak ditemukan' });
+      const ct = req.headers['content-type'] || '';
+      let data = null, filename = o.id + '.mp4', token = req.headers['x-upload-token'] || url.searchParams.get('token') || '';
+      if (ct.includes('multipart/form-data')) {
+        const { fields, files } = await parseForm(req, MAX_RESULT_BYTES + 1024 * 1024);
+        token = token || fields.token || '';
+        const f = files.file || Object.values(files)[0];
+        if (f) { data = f.data; filename = f.filename || filename; }
+      } else {
+        data = await readBody(req, MAX_RESULT_BYTES);
+      }
+      if (!o.tokenHash || o.tokenUsed || o.tokenExpires < Date.now() || sha256(String(token)) !== o.tokenHash) {
+        return sendJson(res, 403, { ok: false, error: 'token tidak valid, sudah dipakai, atau kedaluwarsa' });
+      }
+      if (o.status !== 'diproses') return sendJson(res, 409, { ok: false, error: 'order tidak dalam status diproses' });
+      if (!data || !data.length) return sendJson(res, 400, { ok: false, error: 'file kosong' });
+      if (data.length > MAX_RESULT_BYTES) return sendJson(res, 413, { ok: false, error: 'file lebih dari 200 MB' });
+      if (!/\.mp4$/i.test(filename) && !ct.includes('video/mp4')) {
+        return sendJson(res, 400, { ok: false, error: 'hasil harus file .mp4' });
+      }
+      // cek magic bytes MP4 (ftyp) bila ada
+      if (data.length >= 8 && data.slice(4, 8).toString('ascii') !== 'ftyp') {
+        return sendJson(res, 400, { ok: false, error: 'file bukan MP4 yang valid (ftyp tidak ditemukan)' });
+      }
+      o.resultFile = o.id + '.mp4';
+      fs.writeFileSync(path.join(RESULT_DIR, o.resultFile), data);
+      o.status = 'selesai';
+      o.doneAt = Date.now();
+      o.tokenUsed = true;
+      o.uploadToken = null;
+      saveDb();
+      return sendJson(res, 200, { ok: true, order: o.id, status: o.status, bytes: data.length });
+    }
+
+    return errorPage(res, user, 404, 'Halaman tidak ditemukan.');
+  } catch (err) {
+    console.error(err);
+    if (!res.headersSent) {
+      if (p.startsWith('/api/')) sendJson(res, err.status || 500, { ok: false, error: err.message });
+      else errorPage(res, user, err.status || 500, err.message || 'Terjadi kesalahan.');
+    }
+  }
+});
+server.listen(PORT, HOST, () => console.log(`Neuraly Studio demo jalan di http://${HOST}:${PORT} (data: ${DATA_DIR})`));

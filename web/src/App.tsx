@@ -1,0 +1,42 @@
+import { useRoute } from "./lib/router";
+import { StoreProvider } from "./lib/store";
+import { ToastProvider } from "./lib/toast";
+import { TopBanner, Footer, GlobalFx, Header } from "./components/Layout";
+import Landing from "./pages/Landing";
+import Auth from "./pages/Auth";
+import Dashboard from "./pages/Dashboard";
+import OrderNew from "./pages/OrderNew";
+import OrderDetail from "./pages/OrderDetail";
+import { AdminList, AdminOrder } from "./pages/Admin";
+import NotFound from "./pages/NotFound";
+
+function Routes() {
+  const path = useRoute();
+  let m: RegExpExecArray | null;
+
+  if (path === "/") return <Landing />;
+  if (path === "/login") return <Auth mode="login" />;
+  if (path === "/register") return <Auth mode="register" />;
+  if (path === "/dashboard") return <Dashboard />;
+  if (path === "/order/new") return <OrderNew />;
+  if ((m = /^\/order\/(NS-\d+)$/.exec(path))) return <OrderDetail id={m[1]} />;
+  if (path === "/admin") return <AdminList />;
+  if ((m = /^\/admin\/order\/(NS-\d+)$/.exec(path))) return <AdminOrder id={m[1]} />;
+  return <NotFound />;
+}
+
+export default function App() {
+  return (
+    <StoreProvider>
+      <ToastProvider>
+        <GlobalFx />
+        <TopBanner />
+        <Header />
+        <main>
+          <Routes />
+        </main>
+        <Footer />
+      </ToastProvider>
+    </StoreProvider>
+  );
+}

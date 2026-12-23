@@ -1,0 +1,7 @@
+data/
+node_modules/
+web/node_modules/
+web/dist/
+.env.local
+*.log
+server.js.bak*

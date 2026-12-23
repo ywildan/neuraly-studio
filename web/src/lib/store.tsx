@@ -1,0 +1,150 @@
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import type { ReactNode } from "react";
+
+export type Status = "menunggu" | "diproses" | "selesai" | "gagal";
+export type TemplateKey = "andalan" | "app" | "sendiri";
+export type VoType = "upload" | "tts";
+
+export interface User { username: string; credits: number; isAdmin: boolean; }
+export interface Order {
+  id: string; username: string; topic: string; template: TemplateKey; templateDesc: string;
+  brandName: string; brandHandle: string; ratio: "9:16" | "16:9" | "1:1"; voType: VoType;
+  voFileName: string; notes: string; status: Status; createdAt: number;
+  claimedAt?: number; doneAt?: number; refunded?: boolean; hasResult?: boolean;
+  resultLink?: string; queuePosition?: number | null; tokenExpires?: number | null;
+}
+
+export const START_CREDITS = 10;
+export const TTS_COST = 3;
+export const MAX_ACTIVE = 3;
+export const STATUS_LABEL: Record<Status, string> = {
+  menunggu: "Menunggu antrean", diproses: "Sedang diproses", selesai: "Selesai", gagal: "Gagal",
+};
+export const STATUS_CLASS: Record<Status, string> = {
+  menunggu: "queue", diproses: "processing", selesai: "done", gagal: "failed",
+};
+export const TEMPLATE_LABEL: Record<TemplateKey, string> = {
+  andalan: "Creative Suite Reimagined — Bold Creative Editorial",
+  app: "Template dari app", sendiri: "Template sendiri",
+};
+
+interface Result { ok: boolean; error?: string; id?: string; admin?: boolean; }
+export interface NewOrderInput {
+  topic: string; template: TemplateKey; templateDesc: string; brandName: string; brandHandle: string;
+  ratio: Order["ratio"]; voType: VoType; voFileName: string; voFile?: File | null; notes: string;
+}
+
+interface Store {
+  ready: boolean; user: User | null; orders: Order[];
+  refresh: () => Promise<void>;
+  login: (u: string, p: string) => Promise<Result>;
+  register: (u: string, p: string) => Promise<Result>;
+  logout: () => Promise<void>;
+  createOrder: (i: NewOrderInput) => Promise<Result>;
+  claim: (id: string) => Promise<Result>;
+  fail: (id: string) => Promise<Result>;
+  fallbackLink: (id: string, link: string) => Promise<Result>;
+  fetchPackage: (id: string) => Promise<{ ok: boolean; package?: string; error?: string }>;
+  queuePosition: (o: Order) => number | null;
+  activeCount: (username: string) => number;
+}
+
+const Ctx = createContext<Store | null>(null);
+export const useStore = () => {
+  const c = useContext(Ctx);
+  if (!c) throw new Error("StoreProvider missing");
+  return c;
+};
+
+async function api(path: string, init?: RequestInit): Promise<any> {
+  const res = await fetch(path, { credentials: "same-origin", ...init });
+  let data: any = null;
+  try { data = await res.json(); } catch { /* bukan JSON */ }
+  if (!res.ok) return { ok: false, error: data?.error || `Permintaan gagal (HTTP ${res.status}).` };
+  return data ?? { ok: true };
+}
+const jsonInit = (body: unknown): RequestInit => ({
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+});
+
+export function StoreProvider({ children }: { children: ReactNode }) {
+  const [ready, setReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [orders, setOrders] = useState<Order[]>([]);
+
+  const refresh = useCallback(async () => {
+    const d = await api("/api/bootstrap");
+    if (d && d.ok !== false) {
+      setUser(d.user ?? null);
+      setOrders(Array.isArray(d.orders) ? d.orders : []);
+    }
+    setReady(true);
+  }, []);
+  useEffect(() => { refresh(); }, [refresh]);
+
+  const queuePosition = useCallback((o: Order) => o.queuePosition ?? null, []);
+  const activeCount = useCallback(
+    (username: string) => orders.filter((o) => o.username === username && (o.status === "menunggu" || o.status === "diproses")).length,
+    [orders],
+  );
+
+  const value: Store = {
+    ready, user, orders, refresh, queuePosition, activeCount,
+    async login(u, p) {
+      const r = await api("/api/auth/login", jsonInit({ username: u.trim(), password: p }));
+      if (r.ok) await refresh();
+      return r;
+    },
+    async register(u, p) {
+      const r = await api("/api/auth/register", jsonInit({ username: u.trim(), password: p }));
+      if (r.ok) await refresh();
+      return r;
+    },
+    async logout() {
+      await api("/api/auth/logout", { method: "POST" });
+      setUser(null); setOrders([]);
+    },
+    async createOrder(i) {
+      const fd = new FormData();
+      fd.append("topic", i.topic); fd.append("template", i.template);
+      fd.append("templateDesc", i.templateDesc); fd.append("brandName", i.brandName);
+      fd.append("brandHandle", i.brandHandle); fd.append("ratio", i.ratio);
+      fd.append("voType", i.voType); fd.append("notes", i.notes);
+      if (i.voType === "upload" && i.voFile) fd.append("voFile", i.voFile, i.voFile.name);
+      const r = await api("/api/orders", { method: "POST", body: fd });
+      if (r.ok) await refresh();
+      return r;
+    },
+    async claim(id) {
+      const r = await api(`/api/admin/orders/${id}/claim`, { method: "POST" });
+      if (r.ok) await refresh();
+      return r;
+    },
+    async fail(id) {
+      const r = await api(`/api/admin/orders/${id}/fail`, { method: "POST" });
+      if (r.ok) await refresh();
+      return r;
+    },
+    async fallbackLink(id, link) {
+      const r = await api(`/api/admin/orders/${id}/fallback`, jsonInit({ link }));
+      if (r.ok) await refresh();
+      return r;
+    },
+    async fetchPackage(id) { return api(`/api/admin/orders/${id}/package`); },
+  };
+
+  if (!ready) {
+    return (
+      <div className="container page" style={{ textAlign: "center", paddingTop: 80 }}>
+        <p className="muted">Memuat Neuraly Studio…</p>
+      </div>
+    );
+  }
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+export function fmtTime(ts: number) {
+  return new Date(ts).toLocaleString("id-ID", {
+    timeZone: "Asia/Jakarta", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit",
+  }) + " WIB";
+}
