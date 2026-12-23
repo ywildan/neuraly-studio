@@ -4,7 +4,7 @@ import { navigate } from "../lib/router";
 import { MAX_ACTIVE, TTS_COST, useStore } from "../lib/store";
 import type { NewOrderInput, TemplateKey, VoType } from "../lib/store";
 import { useToast } from "../lib/toast";
-import { Arrow } from "../components/ui";
+import { Go, ICONS, Icon } from "../components/ui";
 import { Page } from "../components/Layout";
 
 const TEMPLATES: { k: TemplateKey; t: string; d: string; badge?: boolean }[] = [
@@ -18,16 +18,18 @@ const TEMPLATES: { k: TemplateKey; t: string; d: string; badge?: boolean }[] = [
   { k: "sendiri", t: "Template sendiri", d: "Jelaskan gaya visual yang kamu mau di kolom bawah." },
 ];
 
-const RATIOS: { k: NewOrderInput["ratio"]; l: string; w: number; h: number }[] = [
-  { k: "9:16", l: "Vertikal · Shorts/Reels/TikTok", w: 24, h: 44 },
-  { k: "16:9", l: "Horizontal · YouTube", w: 52, h: 30 },
-  { k: "1:1", l: "Persegi · Feed", w: 38, h: 38 },
+const RATIOS: { k: NewOrderInput["ratio"]; l: string; w: number }[] = [
+  { k: "9:16", l: "Vertikal · Shorts / Reels / TikTok", w: 30 },
+  { k: "16:9", l: "Horizontal · YouTube", w: 96 },
+  { k: "1:1", l: "Persegi · Feed", w: 54 },
 ];
 
 export default function OrderNew() {
   const { user, createOrder, activeCount } = useStore();
   const toast = useToast();
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
   const [f, setF] = useState<NewOrderInput>({
     topic: "",
     template: "andalan",
@@ -40,7 +42,6 @@ export default function OrderNew() {
     voFile: null,
     notes: "",
   });
-  const [err, setErr] = useState("");
 
   if (!user) {
     navigate("/login");
@@ -51,10 +52,10 @@ export default function OrderNew() {
   const after = user.credits - cost;
   const active = activeCount(user.username);
 
-  const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
+    setErr("");
     setBusy(true);
     const r = await createOrder(f);
     setBusy(false);
@@ -63,7 +64,7 @@ export default function OrderNew() {
       toast(r.error || "Gagal membuat order.", "error");
       return;
     }
-    toast(`Order ${r.id} masuk antrean 🚀`);
+    toast(`Order ${r.id} masuk antrean.`);
     navigate(`/order/${r.id}`);
   };
 
@@ -71,17 +72,19 @@ export default function OrderNew() {
     <Page>
       <div className="page-head">
         <div>
-          <span className="kicker">Order baru</span>
-          <h1>Tulis ordermu.</h1>
+          <span className="eyebrow">Order baru</span>
+          <h1>
+            Tulis <em>ordermu.</em>
+          </h1>
         </div>
       </div>
 
-      <form className="order-layout" onSubmit={submit}>
+      <form className="form-layout" onSubmit={submit}>
         <div>
           {/* 1 */}
-          <div className="card form-block">
-            <h3 className="h-sm">
-              <span className="n">1</span>Isi video
+          <section className="block">
+            <h3 className="block-h">
+              <span className="n">01</span>Isi video
             </h3>
             <div className="field">
               <label className="label" htmlFor="topic">
@@ -93,13 +96,13 @@ export default function OrderNew() {
                 maxLength={4000}
                 value={f.topic}
                 onChange={(e) => set("topic", e.target.value)}
-                placeholder="Contoh: Fakta unik tentang kopi, gaya santai, 45 detik..."
-                style={{ minHeight: 150 }}
+                placeholder="Contoh: Fakta unik tentang kopi, gaya santai, 45 detik…"
+                style={{ minHeight: 160 }}
               />
             </div>
             <div className="field">
               <div className="label">Rasio</div>
-              <div className="ratio-pick">
+              <div className="ratios">
                 {RATIOS.map((r) => (
                   <button type="button" key={r.k} className={f.ratio === r.k ? "on" : ""} onClick={() => set("ratio", r.k)}>
                     <i style={{ width: r.w }} />
@@ -109,25 +112,23 @@ export default function OrderNew() {
                 ))}
               </div>
             </div>
-          </div>
+          </section>
 
           {/* 2 */}
-          <div className="card form-block">
-            <h3 className="h-sm">
-              <span className="n">2</span>Template &amp; branding
+          <section className="block">
+            <h3 className="block-h">
+              <span className="n">02</span>Template &amp; branding
             </h3>
             <div className="field">
               <div className="label">Template</div>
               {TEMPLATES.map((t) => (
                 <label key={t.k} className={`choice ${f.template === t.k ? "on" : ""}`}>
                   <input type="radio" name="template" checked={f.template === t.k} onChange={() => set("template", t.k)} />
-                  <span className="tick">✓</span>
+                  <span className="radio" />
                   <span>
-                    <b>{t.t}</b> {t.badge && <span className="badge done plain">andalan</span>}
-                    <br />
-                    <span className="muted" style={{ fontSize: ".9rem" }}>
-                      {t.d}
-                    </span>
+                    <b>{t.t}</b>
+                    {t.badge && <span className="mini-badge">andalan</span>}
+                    <span className="d">{t.d}</span>
                   </span>
                 </label>
               ))}
@@ -143,11 +144,11 @@ export default function OrderNew() {
                   maxLength={2000}
                   value={f.templateDesc}
                   onChange={(e) => set("templateDesc", e.target.value)}
-                  placeholder="Contoh: latar gelap, teks besar kuning, potongan cepat tiap 2 detik..."
+                  placeholder="Contoh: latar gelap, teks besar kuning, potongan cepat tiap 2 detik…"
                 />
               </div>
             )}
-            <div className="form-grid two field">
+            <div className="grid2 field">
               <div>
                 <label className="label" htmlFor="bn">
                   Nama kanal / brand <small>opsional</small>
@@ -176,12 +177,12 @@ export default function OrderNew() {
               </div>
             </div>
             <p className="hint">Kosongkan brand bila video tanpa nama kanal — pojok layar akan bersih.</p>
-          </div>
+          </section>
 
           {/* 3 */}
-          <div className="card form-block">
-            <h3 className="h-sm">
-              <span className="n">3</span>Voice-over
+          <section className="block" style={{ borderBottom: 0 }}>
+            <h3 className="block-h">
+              <span className="n">03</span>Voice-over
             </h3>
             {(
               [
@@ -191,13 +192,10 @@ export default function OrderNew() {
             ).map(([k, t, d]) => (
               <label key={k} className={`choice ${f.voType === k ? "on" : ""}`}>
                 <input type="radio" name="vo" checked={f.voType === k} onChange={() => set("voType", k)} />
-                <span className="tick">✓</span>
+                <span className="radio" />
                 <span>
                   <b>{t}</b>
-                  <br />
-                  <span className="muted" style={{ fontSize: ".9rem" }}>
-                    {d}
-                  </span>
+                  <span className="d">{d}</span>
                 </span>
               </label>
             ))}
@@ -206,8 +204,16 @@ export default function OrderNew() {
                 <div className="label">
                   File VO <small>mp3 / wav / m4a / ogg · maks 50 MB</small>
                 </div>
-                <div className={`dropzone ${f.voFileName ? "has" : ""}`} onClick={() => fileRef.current?.click()}>
-                  <div className="ico">{f.voFileName ? "🎧" : "⬆"}</div>
+                <div
+                  className={`drop ${f.voFileName ? "has" : ""}`}
+                  onClick={() => fileRef.current?.click()}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && fileRef.current?.click()}
+                >
+                  <span className="ico">
+                    <Icon d={f.voFileName ? ICONS.headphones : ICONS.upload} />
+                  </span>
                   <div>
                     <b>{f.voFileName || "Pilih file audio"}</b>
                     <div className="hint" style={{ margin: 0 }}>
@@ -236,15 +242,24 @@ export default function OrderNew() {
               <label className="label" htmlFor="notes">
                 Catatan tambahan <small>opsional</small>
               </label>
-              <textarea id="notes" className="textarea" maxLength={1000} style={{ minHeight: 80 }} value={f.notes} onChange={(e) => set("notes", e.target.value)} />
+              <textarea
+                id="notes"
+                className="textarea"
+                maxLength={1000}
+                style={{ minHeight: 90 }}
+                value={f.notes}
+                onChange={(e) => set("notes", e.target.value)}
+              />
             </div>
-          </div>
+          </section>
         </div>
 
-        {/* summary */}
         <aside className="sticky">
-          <div className="summary">
-            <h3 className="h-md">Ringkasan</h3>
+          <div className="receipt">
+            <span className="eyebrow">Ringkasan</span>
+            <h3 className="h3" style={{ margin: "12px 0 14px" }}>
+              Struk order
+            </h3>
             <div className="sum-row">
               <span>Saldo sekarang</span>
               <b>{user.credits} kredit</b>
@@ -263,17 +278,18 @@ export default function OrderNew() {
             </div>
             <div className="sum-row total">
               <span>Sisa saldo</span>
-              <span style={{ color: after < 0 ? "#b21d00" : undefined }}>{after}</span>
+              <span style={{ color: after < 0 ? "var(--mute)" : undefined, textDecoration: after < 0 ? "line-through" : undefined }}>{after}</span>
             </div>
-            <div className="alert warn">
-              <span>⏳</span>
-              <span className="a-body">
+            <div className="note">
+              <Icon d={ICONS.clock} size={18} />
+              <span>
                 Order aktif: {active}/{MAX_ACTIVE}. Dikerjakan manual oleh admin sesuai antrean.
               </span>
             </div>
-            {err && <p className="error-text">⚠ {err}</p>}
-            <button className="btn btn-lg btn-block btn-ink" type="submit" disabled={after < 0 || busy}>
-              Submit ke antrean <Arrow />
+            {after < 0 && <p className="err">Saldo kredit tidak cukup untuk TTS. Pilih VO sendiri.</p>}
+            {err && <p className="err">{err}</p>}
+            <button className="btn btn-lg btn-block btn-halo" type="submit" disabled={after < 0 || busy} style={{ marginTop: 18 }}>
+              <Go>{busy ? "Mengirim…" : "Submit ke antrean"}</Go>
             </button>
           </div>
         </aside>

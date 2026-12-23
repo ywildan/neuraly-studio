@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, navigate } from "../lib/router";
 import { STATUS_CLASS, STATUS_LABEL, TTS_COST, fmtTime, useStore } from "../lib/store";
 import type { Status } from "../lib/store";
-import { Counter, Empty } from "../components/ui";
+import { Counter, Empty, Go } from "../components/ui";
 import { Page } from "../components/Layout";
 
 const TABS: { k: "semua" | Status; l: string }[] = [
@@ -30,89 +30,90 @@ export default function Dashboard() {
     <Page>
       <div className="page-head">
         <div>
-          <span className="kicker">Dashboard</span>
-          <h1>Halo, {user.username}!</h1>
+          <span className="eyebrow">Dashboard</span>
+          <h1>
+            Halo, <em>{user.username}.</em>
+          </h1>
         </div>
-        <Link className="btn btn-lg" to="/order/new">
-          ＋ Order baru
+        <Link className="btn btn-lg btn-halo" to="/order/new">
+          <Go>Order baru</Go>
         </Link>
       </div>
 
-      <section className="balance">
-        <div className="balance-card">
-          <span className="kicker" style={{ color: "#fff", opacity: 0.85 }}>
-            Saldo kredit
-          </span>
-          <div className="big">
+      <section className="balance-grid">
+        <div className="balance">
+          <span className="arcs" />
+          <span className="lbl">Saldo kredit</span>
+          <div className="num">
             <Counter to={user.credits} duration={900} />
           </div>
-          <p style={{ margin: "12px 0 0", fontWeight: 600 }}>VO sendiri 0 kredit · TTS server {TTS_COST} kredit</p>
+          <p className="bnote">VO sendiri 0 kredit · TTS server {TTS_COST} kredit</p>
         </div>
-        <div className="card stat spot">
-          <span className="kicker">Order aktif</span>
+        <div className="panel stat">
+          <span className="eyebrow">Order aktif</span>
           <b>{active}</b>
           <span className="muted">antre atau diproses</span>
         </div>
-        <div className="card stat spot">
-          <span className="kicker" style={{ color: "var(--coral)" }}>
-            Video selesai
-          </span>
+        <div className="panel stat">
+          <span className="eyebrow">Video selesai</span>
           <b>{done}</b>
           <span className="muted">siap diunduh</span>
         </div>
       </section>
 
-      <h2 className="sec">Order kamu</h2>
+      <h2 className="h3" style={{ marginBottom: 18 }}>
+        Order kamu
+      </h2>
       <div className="tabs" role="tablist">
         {TABS.map((t) => (
-          <button key={t.k} className={`tab ${tab === t.k ? "active" : ""}`} onClick={() => setTab(t.k)} role="tab">
+          <button key={t.k} className={`tab ${tab === t.k ? "on" : ""}`} onClick={() => setTab(t.k)} role="tab" aria-selected={tab === t.k}>
             {t.l}
-            <span className="n">{t.k === "semua" ? mine.length : mine.filter((o) => o.status === t.k).length}</span>
+            <sup>{t.k === "semua" ? mine.length : mine.filter((o) => o.status === t.k).length}</sup>
           </button>
         ))}
       </div>
 
       {shown.length === 0 ? (
-        <Empty art="🎬" title="Belum ada order" text="Video pertamamu tinggal isi form — cuma butuh satu menit.">
-          <Link className="btn" to="/order/new">
-            Buat order pertama
-          </Link>
-        </Empty>
+        <div style={{ marginTop: 28 }}>
+          <Empty title="Belum ada order" text="Video pertamamu tinggal isi form — cuma butuh satu menit.">
+            <Link className="btn btn-halo" to="/order/new">
+              <Go>Buat order pertama</Go>
+            </Link>
+          </Empty>
+        </div>
       ) : (
-        <div className="order-list">
+        <div className="rows">
           {shown.map((o, i) => {
             const pos = queuePosition(o);
             return (
-              <article key={o.id} className="card order spot" style={{ animationDelay: `${i * 70}ms` }}>
+              <article key={o.id} className="row" style={{ animationDelay: `${i * 60}ms` }}>
+                <div className="rid">{o.id}</div>
                 <div>
-                  <div className="o-top">
-                    <span className="o-title">{o.id}</span>
-                    <span className={`badge ${STATUS_CLASS[o.status]}`}>{STATUS_LABEL[o.status]}</span>
-                  </div>
-                  <p style={{ margin: "10px 0" }}>
+                  <p>
                     {o.topic.slice(0, 110)}
                     {o.topic.length > 110 ? "…" : ""}
                   </p>
-                  <div className="o-meta">
+                  <div className="meta">
                     <span>{fmtTime(o.createdAt)}</span>
                     <span>{o.ratio}</span>
                     <span>VO {o.voType === "tts" ? "TTS server" : "sendiri"}</span>
-                    {pos ? <span>posisi antrean {pos}</span> : null}
+                    {pos ? <span>antrean #{pos}</span> : null}
                   </div>
                 </div>
-                <div className="o-act">
+                <span className={`badge ${STATUS_CLASS[o.status]}`}>{STATUS_LABEL[o.status]}</span>
+                <div className="acts">
                   {o.status === "selesai" && o.hasResult && (
                     <a className="btn btn-sm" href={`/orders/${o.id}/download`}>
-                      Unduh MP4
+                      <Go>Unduh MP4</Go>
                     </a>
                   )}
                   {o.status === "selesai" && !o.hasResult && o.resultLink && (
                     <a className="btn btn-sm" href={o.resultLink} target="_blank" rel="noopener noreferrer">
-                      Buka hasil
+                      <Go>Buka hasil</Go>
                     </a>
                   )}
                   <Link className="btn btn-sm btn-ghost" to={`/order/${o.id}`}>
-                    Detail
+                    <Go>Detail</Go>
                   </Link>
                 </div>
               </article>

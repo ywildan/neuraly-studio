@@ -1,7 +1,7 @@
 import { useRoute } from "./lib/router";
 import { StoreProvider } from "./lib/store";
 import { ToastProvider } from "./lib/toast";
-import { TopBanner, Footer, GlobalFx, Header } from "./components/Layout";
+import { Footer, Header } from "./components/Layout";
 import Landing from "./pages/Landing";
 import Auth from "./pages/Auth";
 import Dashboard from "./pages/Dashboard";
@@ -26,16 +26,16 @@ function Routes() {
 }
 
 export default function App() {
+  const path = useRoute();
+  const bare = path === "/login" || path === "/register";
   return (
     <StoreProvider>
       <ToastProvider>
-        <GlobalFx />
-        <TopBanner />
         <Header />
         <main>
           <Routes />
         </main>
-        <Footer />
+        {!bare && <Footer />}
       </ToastProvider>
     </StoreProvider>
   );

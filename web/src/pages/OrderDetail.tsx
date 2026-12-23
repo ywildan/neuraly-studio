@@ -1,6 +1,6 @@
 import { Link, navigate } from "../lib/router";
 import { STATUS_CLASS, STATUS_LABEL, TEMPLATE_LABEL, TTS_COST, fmtTime, useStore } from "../lib/store";
-import { PlayIcon } from "../components/ui";
+import { BackArrow, Go, ICONS, Icon, PlayIcon } from "../components/ui";
 import { Page } from "../components/Layout";
 import NotFound from "./NotFound";
 
@@ -19,7 +19,7 @@ export default function OrderDetail({ id }: { id: string }) {
     { t: "Order diterima", d: fmtTime(o.createdAt), s: "done" },
     {
       t: "Menunggu antrean",
-      d: o.status === "menunggu" ? `Posisi ${pos} dalam antrean` : "Masuk antrean",
+      d: o.status === "menunggu" ? `Posisi ${pos ?? "-"} dalam antrean` : "Masuk antrean",
       s: o.status === "menunggu" ? "now" : "done",
     },
     {
@@ -33,46 +33,41 @@ export default function OrderDetail({ id }: { id: string }) {
       s: o.status === "selesai" ? "done" : failed ? "bad" : "",
     },
   ];
-
   const rcls = o.ratio === "16:9" ? "r169" : o.ratio === "1:1" ? "r11" : "";
 
   return (
     <Page>
       <div className="page-head">
         <div>
-          <Link to="/dashboard" className="kicker">
-            ← Dashboard
+          <Link to="/dashboard" className="back">
+            <BackArrow /> Dashboard
           </Link>
-          <h1>{o.id}</h1>
+          <h1 style={{ fontFamily: "var(--display)" }}>{o.id}</h1>
         </div>
         <span className={`badge ${STATUS_CLASS[o.status]}`}>{STATUS_LABEL[o.status]}</span>
       </div>
 
       <div className="detail-grid">
-        <div style={{ display: "grid", gap: 20 }}>
-          <div className="card">
-            <h3 className="h-sm" style={{ marginBottom: 16 }}>
-              Status pengerjaan
-            </h3>
+        <div style={{ display: "grid", gap: 24 }}>
+          <div className="panel">
+            <h3 className="panel-h">Status pengerjaan</h3>
             <ul className="timeline">
               {steps.map((s) => (
                 <li key={s.t} className={s.s}>
                   <span className="dot">{s.s === "done" ? "✓" : s.s === "bad" ? "✕" : ""}</span>
                   <b>{s.t}</b>
-                  <span style={{ fontSize: ".9rem" }}>{s.d}</span>
+                  <span className="d">{s.d}</span>
                 </li>
               ))}
             </ul>
           </div>
 
-          <div className="card">
-            <h3 className="h-sm" style={{ marginBottom: 8 }}>
-              Detail order
-            </h3>
-            <dl className="dl-list">
+          <div className="panel">
+            <h3 className="panel-h">Detail order</h3>
+            <dl className="dl">
               <div>
                 <dt>Topik / naskah</dt>
-                <dd style={{ maxWidth: "62%" }}>{o.topic}</dd>
+                <dd>{o.topic}</dd>
               </div>
               <div>
                 <dt>Template</dt>
@@ -108,55 +103,51 @@ export default function OrderDetail({ id }: { id: string }) {
 
         <aside style={{ display: "grid", gap: 20 }}>
           {o.status === "menunggu" && (
-            <div className="card queue-box">
-              <span className="kicker" style={{ justifyContent: "center" }}>
-                Posisi antrean
-              </span>
-              <div className="pos">{pos}</div>
+            <div className="panel queue-box">
+              <span className="eyebrow">Posisi antrean</span>
+              <div className="pos">{pos ?? "–"}</div>
               <p className="muted">Sabar ya — ordermu akan segera diklaim admin.</p>
             </div>
           )}
           {o.status === "diproses" && (
-            <div className="card queue-box">
+            <div className="panel queue-box">
               <span className="badge processing">Sedang dirender</span>
-              <div style={{ fontSize: "4rem", margin: "14px 0", animation: "floaty 3s ease-in-out infinite" }}>🎞️</div>
-              <p className="muted">Admin sedang menggarap videomu. Halaman ini otomatis menampilkan hasil begitu selesai.</p>
+              <div className="reel">
+                <Icon d={ICONS.film} size={34} />
+              </div>
+              <p className="muted">Admin sedang menggarap videomu. Status diperbarui otomatis begitu selesai.</p>
             </div>
           )}
           {o.status === "selesai" && (
-            <div className="card" style={{ textAlign: "center" }}>
-              <div
-                className={`video-preview ${rcls}`}
-                
-                role="button"
-              >
+            <div className="panel" style={{ textAlign: "center" }}>
+              <div className={`preview ${rcls}`}>
                 <div className="hd">
                   {o.topic.split(" ").slice(0, 3).join(" ")}
-                  <span style={{ color: "var(--coral)" }}>…</span>
+                  <span style={{ color: "var(--blue-500)" }}>…</span>
                 </div>
                 <div className="play">
                   <PlayIcon />
                 </div>
               </div>
               {o.hasResult ? (
-                <a className="btn btn-block" style={{ marginTop: 24 }} href={`/orders/${o.id}/download`}>
-                  Unduh MP4
+                <a className="btn btn-block btn-halo" style={{ marginTop: 26 }} href={`/orders/${o.id}/download`}>
+                  <Go>Unduh MP4</Go>
                 </a>
               ) : o.resultLink ? (
-                <a className="btn btn-block" style={{ marginTop: 24 }} href={o.resultLink} target="_blank" rel="noopener noreferrer">
-                  Buka hasil
+                <a className="btn btn-block btn-halo" style={{ marginTop: 26 }} href={o.resultLink} target="_blank" rel="noopener noreferrer">
+                  <Go>Buka hasil</Go>
                 </a>
               ) : null}
             </div>
           )}
           {failed && (
-            <div className="alert bad">
-              <span>⚠</span>
-              <span className="a-body">Order gagal dikerjakan. {o.refunded ? `Kredit ${TTS_COST} sudah dikembalikan.` : ""}</span>
+            <div className="note" style={{ margin: 0 }}>
+              <Icon d={ICONS.clock} size={18} />
+              <span>Order gagal dikerjakan. {o.refunded ? `Kredit ${TTS_COST} sudah dikembalikan.` : ""}</span>
             </div>
           )}
           <Link className="btn btn-ghost btn-block" to="/order/new">
-            ＋ Order baru
+            <Go>Order baru</Go>
           </Link>
         </aside>
       </div>

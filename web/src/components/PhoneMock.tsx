@@ -1,109 +1,113 @@
-import { useEffect, useRef, useState } from "react";
-import type { MouseEvent } from "react";
+import { useEffect, useState } from "react";
+import { Icon } from "./ui";
 
 export const SCENES = [
-  { tag: "Scene 1 · Hook", title: "Hook", sub: "Satu kalimat yang bikin berhenti scroll", bg: "var(--canvas)", fg: "var(--ink)" },
-  { tag: "Scene 2 · Inti", title: "Penjelasan inti", sub: "Kartu visual bergerak mengikuti narasi", bg: "var(--cobalt)", fg: "var(--canvas)" },
-  { tag: "Scene 3 · Detail", title: "Detail / spek / batas", sub: "Angka besar, grafik, fakta penting", bg: "var(--ink)", fg: "var(--canvas)" },
-  { tag: "Scene 4 · Jujur", title: "Syarat & risiko jujur", sub: "Yang cocok & yang tidak — tanpa clickbait", bg: "var(--coral)", fg: "var(--ink)" },
-  { tag: "Scene 5 · CTA", title: "Penutup & subscribe", sub: "Ajakan subscribe ke kanalmu", bg: "var(--lime)", fg: "var(--ink)" },
+  { name: "Hook", sub: "Satu kalimat yang menahan jempol" },
+  { name: "Penjelasan inti", sub: "Kartu bergerak mengikuti narasi" },
+  { name: "Detail / spek / batas", sub: "Angka dan batas yang jelas" },
+  { name: "Syarat & risiko jujur", sub: "Tanpa janji berlebihan" },
+  { name: "Penutup CTA subscribe", sub: "Ajakan subscribe yang bersih" },
 ];
 
 function SceneBody({ i, brand }: { i: number; brand: string }) {
-  const handle = (
-    <div className="sc-handle">
-      <i /> {brand}
-    </div>
-  );
   switch (i) {
     case 0:
       return (
-        <div className="sc">
-          <span className="sc-tag">{SCENES[0].tag}</span>
-          <div className="sc-hd">
-            Satu ide.
-            <br />
-            <span style={{ color: "var(--coral)" }}>Satu video.</span>
+        <>
+          <div className="sc-tag">Fakta 01</div>
+          <div className="sc-title" style={{ fontSize: 46 }}>
+            Kenapa kopi bikin <em>melek?</em>
           </div>
-          <div className="dummy" />
-          {handle}
-        </div>
+          <div style={{ marginTop: "auto" }}>
+            <div className="sc-card" style={{ ["--d" as string]: ".5s" }}>
+              <i />
+              Jawabannya bukan kafein saja.
+            </div>
+          </div>
+        </>
       );
     case 1:
       return (
-        <div className="sc">
-          <span className="sc-tag">{SCENES[1].tag}</span>
-          <div className="sc-hd">
-            Ini cara
-            <br />
-            <span style={{ color: "var(--lime)" }}>kerjanya.</span>
+        <>
+          <div className="sc-tag">Cara kerja</div>
+          <div className="sc-title sm">
+            Adenosin <em>diblokir.</em>
           </div>
-          <div className="stack-cards">
-            <div>① Tulis topik</div>
-            <div>② Pilih suara</div>
-            <div>③ Unduh MP4</div>
+          <div style={{ display: "grid", gap: 9, marginTop: 18 }}>
+            <div className="sc-card" style={{ ["--d" as string]: ".15s" }}>
+              <i />
+              Otak menumpuk adenosin
+            </div>
+            <div className="sc-card alt" style={{ ["--d" as string]: ".3s" }}>
+              <i />
+              Kafein menempati reseptor
+            </div>
+            <div className="sc-card" style={{ ["--d" as string]: ".45s" }}>
+              <i />
+              Sinyal kantuk tertahan
+            </div>
           </div>
-          {handle}
-        </div>
+          <div className="sc-bars">
+            {[40, 62, 48, 80, 58, 92, 70].map((h, k) => (
+              <span key={k} style={{ height: `${h}%`, ["--i" as string]: k }} />
+            ))}
+          </div>
+        </>
       );
     case 2:
       return (
-        <div className="sc">
-          <span className="sc-tag">{SCENES[2].tag}</span>
-          <div>
-            <div className="big-stat">
-              60<small>FPS</small>
-            </div>
-            <div className="bars">
-              <span style={{ ["--h" as string]: "45%" }} />
-              <span style={{ ["--h" as string]: "80%" }} />
-              <span style={{ ["--h" as string]: "62%" }} />
-              <span style={{ ["--h" as string]: "100%" }} />
-            </div>
+        <>
+          <div className="sc-tag">Spek singkat</div>
+          <div className="sc-title sm">
+            Angka yang <em>perlu tahu.</em>
           </div>
-          <div className="sc-hd" style={{ fontSize: "1.5rem" }}>
-            1080×1920
-            <br />
-            <span style={{ color: "var(--lime)" }}>50–65 detik.</span>
+          <div className="sc-tiles">
+            {[
+              ["95", "mg / cangkir"],
+              ["240", "ml seduhan"],
+              ["±4", "jam efek"],
+              ["400", "mg batas harian"],
+            ].map(([b, s], k) => (
+              <div className="sc-tile" key={s} style={{ ["--d" as string]: `${0.15 + k * 0.12}s` }}>
+                <b>{b}</b>
+                <span>{s}</span>
+              </div>
+            ))}
           </div>
-          {handle}
-        </div>
+        </>
       );
     case 3:
       return (
-        <div className="sc">
-          <span className="sc-tag">{SCENES[3].tag}</span>
-          <div className="sc-hd">
-            Baca
-            <br />
-            batasnya.
+        <>
+          <div className="sc-tag">Jujur dulu</div>
+          <div className="sc-title sm">
+            Syarat &amp; <em>risiko.</em>
           </div>
-          <div className="checks">
-            <div>
-              <b>✓</b> Cocok untuk pemula
-            </div>
-            <div>
-              <b>✓</b> Hasil siap upload
-            </div>
-            <div className="no">
-              <b>✕</b> Bukan edit frame-by-frame
-            </div>
-          </div>
-          {handle}
-        </div>
+          <ul className="sc-list">
+            {["Maks 400 mg per hari", "Hindari jelang tidur", "Hamil? Konsultasi dulu", "Respons tiap orang beda"].map((t, k) => (
+              <li key={t} style={{ ["--d" as string]: `${0.15 + k * 0.12}s` }}>
+                {t}
+              </li>
+            ))}
+          </ul>
+        </>
       );
     default:
       return (
-        <div className="sc">
-          <span className="sc-tag">{SCENES[4].tag}</span>
-          <div className="sc-hd" style={{ fontSize: "2.4rem" }}>
-            Suka?
-            <br />
-            Langsung
+        <>
+          <div className="sc-tag">Sampai jumpa</div>
+          <div className="sc-title" style={{ fontSize: 44 }}>
+            Suka? <em>Lanjut</em> bareng.
           </div>
-          <div className="sub-btn">🔔 Subscribe</div>
-          {handle}
-        </div>
+          <div className="sc-sub">
+            <span className="sc-pill">
+              <Icon d="M8 5.5v13l11-6.5z" size={16} /> Subscribe
+            </span>
+            <span className="mono" style={{ fontSize: 11, color: "var(--mute)" }}>
+              {brand}
+            </span>
+          </div>
+        </>
       );
   }
 }
@@ -111,69 +115,34 @@ function SceneBody({ i, brand }: { i: number; brand: string }) {
 export function PhoneMock({
   active,
   onChange,
-  brand = "Nama Kanal Kamu · @handlekamu",
-  stickers = true,
-  interval = 3600,
+  brand = "@namakanal",
 }: {
-  /** jika diisi → mode manual (terkontrol) */
   active?: number;
   onChange?: (i: number) => void;
   brand?: string;
-  stickers?: boolean;
-  interval?: number;
 }) {
   const [auto, setAuto] = useState(0);
-  const controlled = typeof active === "number";
-  const idx = controlled ? (active as number) : auto;
-  const wrap = useRef<HTMLDivElement | null>(null);
-  const tilt = useRef<HTMLDivElement | null>(null);
-
+  const controlled = active !== undefined;
   useEffect(() => {
     if (controlled) return;
-    const t = setInterval(() => setAuto((a) => (a + 1) % SCENES.length), interval);
+    const t = setInterval(() => setAuto((x) => (x + 1) % SCENES.length), 3200);
     return () => clearInterval(t);
-  }, [controlled, interval]);
-
-  const onMove = (e: MouseEvent) => {
-    const el = wrap.current;
-    const t = tilt.current;
-    if (!el || !t) return;
-    const r = el.getBoundingClientRect();
-    const x = (e.clientX - r.left) / r.width - 0.5;
-    const y = (e.clientY - r.top) / r.height - 0.5;
-    t.style.transform = `rotateY(${x * 18}deg) rotateX(${-y * 14}deg)`;
-  };
-  const onLeave = () => {
-    if (tilt.current) tilt.current.style.transform = "rotateY(0) rotateX(0)";
-  };
-
-  const s = SCENES[idx];
+  }, [controlled]);
+  const i = controlled ? active! : auto;
+  const go = (k: number) => (controlled ? onChange?.(k) : setAuto(k));
 
   return (
-    <div className="phone-wrap" ref={wrap} onMouseMove={onMove} onMouseLeave={onLeave} aria-hidden="true">
-      <div className="phone-glow" />
-      <div className="phone-tilt" ref={tilt}>
-        <div className="phone">
-          <div className="phone-screen" style={{ background: s.bg, color: s.fg }}>
-            <SceneBody key={idx} i={idx} brand={brand} />
-          </div>
+    <div className="phone" style={{ marginBottom: 34 }}>
+      <div className="phone-screen">
+        <div className="phone-notch" />
+        <span className="sc-brand">{brand}</span>
+        <div className="scene" key={i}>
+          <SceneBody i={i} brand={brand} />
         </div>
       </div>
-      {stickers && (
-        <>
-          <span className="sticker lime p1">9:16 · 60 FPS</span>
-          <span className="sticker cobalt p2">Siap Shorts</span>
-        </>
-      )}
-      <div className={`scene-dots ${controlled ? "manual" : ""}`} style={{ ["--dur" as string]: `${interval}ms` }}>
-        {SCENES.map((_, i) => (
-          <button
-            key={i}
-            tabIndex={-1}
-            className={i === idx ? "on" : i < idx && !controlled ? "done" : ""}
-            onClick={() => (controlled ? onChange?.(i) : setAuto(i))}
-            aria-label={`Scene ${i + 1}`}
-          />
+      <div className="dots-nav">
+        {SCENES.map((s, k) => (
+          <button key={s.name} className={k === i ? "on" : ""} onClick={() => go(k)} aria-label={`Scene ${k + 1}: ${s.name}`} />
         ))}
       </div>
     </div>

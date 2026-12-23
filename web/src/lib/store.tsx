@@ -5,37 +5,78 @@ export type Status = "menunggu" | "diproses" | "selesai" | "gagal";
 export type TemplateKey = "andalan" | "app" | "sendiri";
 export type VoType = "upload" | "tts";
 
-export interface User { username: string; credits: number; isAdmin: boolean; }
+export interface User {
+  username: string;
+  credits: number;
+  isAdmin: boolean;
+}
 export interface Order {
-  id: string; username: string; topic: string; template: TemplateKey; templateDesc: string;
-  brandName: string; brandHandle: string; ratio: "9:16" | "16:9" | "1:1"; voType: VoType;
-  voFileName: string; notes: string; status: Status; createdAt: number;
-  claimedAt?: number; doneAt?: number; refunded?: boolean; hasResult?: boolean;
-  resultLink?: string; queuePosition?: number | null; tokenExpires?: number | null;
+  id: string;
+  username: string;
+  topic: string;
+  template: TemplateKey;
+  templateDesc: string;
+  brandName: string;
+  brandHandle: string;
+  ratio: "9:16" | "16:9" | "1:1";
+  voType: VoType;
+  voFileName: string;
+  notes: string;
+  status: Status;
+  createdAt: number;
+  claimedAt?: number;
+  doneAt?: number;
+  refunded?: boolean;
+  hasResult?: boolean;
+  resultLink?: string;
+  queuePosition?: number | null;
+  tokenExpires?: number | null;
 }
 
 export const START_CREDITS = 10;
 export const TTS_COST = 3;
 export const MAX_ACTIVE = 3;
 export const STATUS_LABEL: Record<Status, string> = {
-  menunggu: "Menunggu antrean", diproses: "Sedang diproses", selesai: "Selesai", gagal: "Gagal",
+  menunggu: "Menunggu antrean",
+  diproses: "Sedang diproses",
+  selesai: "Selesai",
+  gagal: "Gagal",
 };
 export const STATUS_CLASS: Record<Status, string> = {
-  menunggu: "queue", diproses: "processing", selesai: "done", gagal: "failed",
+  menunggu: "queue",
+  diproses: "processing",
+  selesai: "done",
+  gagal: "failed",
 };
 export const TEMPLATE_LABEL: Record<TemplateKey, string> = {
   andalan: "Creative Suite Reimagined — Bold Creative Editorial",
-  app: "Template dari app", sendiri: "Template sendiri",
+  app: "Template dari app",
+  sendiri: "Template sendiri",
 };
 
-interface Result { ok: boolean; error?: string; id?: string; admin?: boolean; }
+interface Result {
+  ok: boolean;
+  error?: string;
+  id?: string;
+  admin?: boolean;
+}
 export interface NewOrderInput {
-  topic: string; template: TemplateKey; templateDesc: string; brandName: string; brandHandle: string;
-  ratio: Order["ratio"]; voType: VoType; voFileName: string; voFile?: File | null; notes: string;
+  topic: string;
+  template: TemplateKey;
+  templateDesc: string;
+  brandName: string;
+  brandHandle: string;
+  ratio: Order["ratio"];
+  voType: VoType;
+  voFileName: string;
+  voFile?: File | null;
+  notes: string;
 }
 
 interface Store {
-  ready: boolean; user: User | null; orders: Order[];
+  ready: boolean;
+  user: User | null;
+  orders: Order[];
   refresh: () => Promise<void>;
   login: (u: string, p: string) => Promise<Result>;
   register: (u: string, p: string) => Promise<Result>;
@@ -56,15 +97,26 @@ export const useStore = () => {
   return c;
 };
 
+/* Semua panggilan API aman: kegagalan jaringan tidak pernah melempar error. */
 async function api(path: string, init?: RequestInit): Promise<any> {
-  const res = await fetch(path, { credentials: "same-origin", ...init });
-  let data: any = null;
-  try { data = await res.json(); } catch { /* bukan JSON */ }
-  if (!res.ok) return { ok: false, error: data?.error || `Permintaan gagal (HTTP ${res.status}).` };
-  return data ?? { ok: true };
+  try {
+    const res = await fetch(path, { credentials: "same-origin", ...init });
+    let data: any = null;
+    try {
+      data = await res.json();
+    } catch {
+      /* bukan JSON */
+    }
+    if (!res.ok) return { ok: false, error: data?.error || `Permintaan gagal (HTTP ${res.status}).` };
+    return data ?? { ok: true };
+  } catch {
+    return { ok: false, error: "Tidak dapat terhubung ke server. Coba lagi sebentar." };
+  }
 }
 const jsonInit = (body: unknown): RequestInit => ({
-  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
 });
 
 export function StoreProvider({ children }: { children: ReactNode }) {
@@ -80,7 +132,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
     setReady(true);
   }, []);
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  // sinkronkan status order secara berkala selama user masuk
+  useEffect(() => {
+    if (!user) return;
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible") refresh();
+    }, 20000);
+    return () => clearInterval(t);
+  }, [user, refresh]);
 
   const queuePosition = useCallback((o: Order) => o.queuePosition ?? null, []);
   const activeCount = useCallback(
@@ -89,7 +152,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value: Store = {
-    ready, user, orders, refresh, queuePosition, activeCount,
+    ready,
+    user,
+    orders,
+    refresh,
+    queuePosition,
+    activeCount,
     async login(u, p) {
       const r = await api("/api/auth/login", jsonInit({ username: u.trim(), password: p }));
       if (r.ok) await refresh();
@@ -102,14 +170,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     },
     async logout() {
       await api("/api/auth/logout", { method: "POST" });
-      setUser(null); setOrders([]);
+      setUser(null);
+      setOrders([]);
     },
     async createOrder(i) {
       const fd = new FormData();
-      fd.append("topic", i.topic); fd.append("template", i.template);
-      fd.append("templateDesc", i.templateDesc); fd.append("brandName", i.brandName);
-      fd.append("brandHandle", i.brandHandle); fd.append("ratio", i.ratio);
-      fd.append("voType", i.voType); fd.append("notes", i.notes);
+      fd.append("topic", i.topic);
+      fd.append("template", i.template);
+      fd.append("templateDesc", i.templateDesc);
+      fd.append("brandName", i.brandName);
+      fd.append("brandHandle", i.brandHandle);
+      fd.append("ratio", i.ratio);
+      fd.append("voType", i.voType);
+      fd.append("notes", i.notes);
       if (i.voType === "upload" && i.voFile) fd.append("voFile", i.voFile, i.voFile.name);
       const r = await api("/api/orders", { method: "POST", body: fd });
       if (r.ok) await refresh();
@@ -130,13 +203,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (r.ok) await refresh();
       return r;
     },
-    async fetchPackage(id) { return api(`/api/admin/orders/${id}/package`); },
+    async fetchPackage(id) {
+      return api(`/api/admin/orders/${id}/package`);
+    },
   };
 
   if (!ready) {
     return (
-      <div className="container page" style={{ textAlign: "center", paddingTop: 80 }}>
-        <p className="muted">Memuat Neuraly Studio…</p>
+      <div className="boot">
+        <div className="spinner" />
+        <p className="mono muted" style={{ fontSize: 12, letterSpacing: ".16em", textTransform: "uppercase" }}>
+          Memuat Neuraly Studio
+        </p>
       </div>
     );
   }
@@ -144,7 +222,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 }
 
 export function fmtTime(ts: number) {
-  return new Date(ts).toLocaleString("id-ID", {
-    timeZone: "Asia/Jakarta", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit",
-  }) + " WIB";
+  return (
+    new Date(ts).toLocaleString("id-ID", {
+      timeZone: "Asia/Jakarta",
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    }) + " WIB"
+  );
 }
