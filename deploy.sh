@@ -23,7 +23,7 @@ node --check server.js || { echo "server.js tidak valid, batal restart"; git res
 echo "restart ke $NEW"
 pkill -f 'node server.js' || true
 sleep 1
-nohup bash start.sh > server.log 2>&1 &
+setsid nohup bash start.sh > server.log 2>&1 < /dev/null &
 sleep 2
 curl -s -m 5 http://127.0.0.1:3210/api/health; echo
 echo "=== deploy selesai $NEW ==="
