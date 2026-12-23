@@ -21,9 +21,7 @@ if git diff --name-only "$OLD" "$NEW" 2>/dev/null | grep -q '^web/'; then
 fi
 node --check server.js || { echo "server.js tidak valid, batal restart"; git reset --hard "$OLD"; exit 1; }
 echo "restart ke $NEW"
-pkill -f 'node server.js' || true
-sleep 1
-setsid nohup bash start.sh > server.log 2>&1 < /dev/null &
+systemctl --user restart neuraly-studio.service || { pkill -f 'node server.js' || true; sleep 1; setsid nohup bash start.sh > server.log 2>&1 < /dev/null & }
 sleep 2
 curl -s -m 5 http://127.0.0.1:3210/api/health; echo
 echo "=== deploy selesai $NEW ==="

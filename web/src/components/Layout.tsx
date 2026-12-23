@@ -86,7 +86,7 @@ export function Footer() {
           <Link to="/order/new">Order baru</Link>
           <Link to="/admin">Panel admin</Link>
         </div>
-        <p className="mono">© Neuraly Studio — video pendek untuk kanal apa pun, dikerjakan admin sesuai antrean. · v1.2</p>
+        <p className="mono">© Neuraly Studio — video pendek untuk kanal apa pun, dikerjakan admin sesuai antrean. · v1.3</p>
       </div>
     </footer>
   );
