@@ -114,6 +114,7 @@ interface PublicQueueData {
   counts: { menunggu: number; diproses: number; selesai: number };
   orders: PublicQueueOrder[];
   updatedAt: number;
+  requiresLogin?: boolean;
 }
 function PublicQueue() {
   const [data, setData] = useState<PublicQueueData | null>(null);
@@ -146,8 +147,8 @@ function PublicQueue() {
     <section className="section tight" id="antrean">
       <div className="wrap">
         <Head
-          kicker="Antrean live"
-          lead="Yang tampil di sini hanya ID order, status, posisi, rasio, dan tipe suara. Topik, nama pemilik, brand, catatan, dan hasil video tidak ditampilkan."
+          kicker="Antrean"
+          lead="Angka antreannya tampil untuk semua. Daftar ordernya tampil setelah masuk, itu pun hanya ID, status, posisi, rasio, dan tipe suara. Topik, nama pemilik, brand, catatan, dan hasil video tidak ditampilkan."
         >
           Status order yang sedang berjalan
         </Head>
@@ -158,7 +159,14 @@ function PublicQueue() {
             <div><b>{data?.counts.selesai ?? "…"}</b><span>Selesai</span></div>
             <div className="queue-updated">Diperbarui tiap 10 detik</div>
           </div>
-          {failed && !data ? (
+          {data?.requiresLogin ? (
+            <div className="queue-empty">
+              <p>Daftar antrean hanya tampil untuk pengguna yang sudah masuk.</p>
+              <p style={{ marginTop: 16 }}>
+                <Link className="btn" to="/login">Masuk / daftar</Link>
+              </p>
+            </div>
+          ) : failed && !data ? (
             <p className="queue-empty">Antrean belum bisa dimuat. Coba lagi sebentar.</p>
           ) : data && data.orders.length === 0 ? (
             <p className="queue-empty">Antrean sedang kosong. Order berikutnya bisa langsung masuk.</p>

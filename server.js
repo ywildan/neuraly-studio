@@ -257,7 +257,7 @@ function queuePosition(order) {
 function publicBase(req) {
   return PUBLIC_BASE_URL;
 }
-function publicQueue() {
+function publicQueue(includeOrders) {
   const active = db.orders
     .filter(o => ['menunggu', 'diproses'].includes(o.status))
     .sort((a, b) => a.createdAt - b.createdAt);
@@ -270,7 +270,8 @@ function publicQueue() {
       diproses: db.orders.filter(o => o.status === 'diproses').length,
       selesai: db.orders.filter(o => o.status === 'selesai').length,
     },
-    orders: active.slice(0, 30).map(o => ({
+    requiresLogin: !includeOrders,
+    orders: includeOrders ? active.slice(0, 30).map(o => ({
       id: o.id,
       status: o.status,
       position: o.status === 'menunggu' ? ++pos : null,
@@ -278,7 +279,7 @@ function publicQueue() {
       voType: o.voType,
       createdAt: o.createdAt,
       claimedAt: o.claimedAt || null,
-    })),
+    })) : [],
   };
 }
 function masterPromptPackage(req, order) {
@@ -432,7 +433,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/queue/public' && req.method === 'GET') {
       res.setHeader('Cache-Control', 'no-store');
-      return sendJson(res, 200, publicQueue());
+      return sendJson(res, 200, publicQueue(!!user));
     }
     if (p === '/auth/google' && req.method === 'GET') {
       if (!googleConfigured()) return redirect(res, '/login?auth_error=google_not_configured');
