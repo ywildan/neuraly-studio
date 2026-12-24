@@ -9,12 +9,14 @@ import NotFound from "./NotFound";
 
 export function AdminList() {
   const { user, orders: all } = useStore();
+  const [filter, setFilter] = useState<Order["status"] | null>(null);
   if (!user) {
     navigate("/login");
     return null;
   }
   if (!user.isAdmin) return <NotFound code="403" text="Panel admin hanya untuk akun admin." />;
-  const orders = [...all].sort((a, b) => a.createdAt - b.createdAt);
+  const orders = [...all].sort((a, b) => b.createdAt - a.createdAt);
+  const visible = filter ? orders.filter((o) => o.status === filter) : orders;
   const c = (s: Order["status"]) => orders.filter((o) => o.status === s).length;
 
   return (
@@ -31,21 +33,40 @@ export function AdminList() {
       <div className="admin-stats">
         {(
           [
-            ["Menunggu", c("menunggu")],
-            ["Diproses", c("diproses")],
-            ["Selesai", c("selesai")],
-            ["Gagal", c("gagal")],
-          ] as [string, number][]
-        ).map(([l, n]) => (
-          <div key={l} className="panel">
+            ["menunggu", "Menunggu", c("menunggu")],
+            ["diproses", "Diproses", c("diproses")],
+            ["selesai", "Selesai", c("selesai")],
+            ["gagal", "Gagal", c("gagal")],
+          ] as [Order["status"], string, number][]
+        ).map(([status, l, n]) => (
+          <button
+            key={status}
+            type="button"
+            className={`panel admin-stat ${filter === status ? "on" : ""}`}
+            aria-pressed={filter === status}
+            onClick={() => setFilter((cur) => (cur === status ? null : status))}
+          >
             <span className="eyebrow">{l}</span>
             <b>
               <Counter to={n} duration={700} />
             </b>
-          </div>
+          </button>
         ))}
       </div>
-      {orders.length ? (
+      <div className="admin-filter-row">
+        <button
+          type="button"
+          className={`admin-filter-all ${filter === null ? "on" : ""}`}
+          aria-pressed={filter === null}
+          onClick={() => setFilter(null)}
+        >
+          Semua order
+        </button>
+        <span className="muted">
+          {filter ? `Menampilkan ${visible.length} order berstatus ${STATUS_LABEL[filter]}.` : `Menampilkan semua ${orders.length} order, terbaru paling atas.`}
+        </span>
+      </div>
+      {visible.length ? (
         <div className="table-wrap">
           <table className="table">
             <thead>
@@ -58,7 +79,7 @@ export function AdminList() {
               </tr>
             </thead>
             <tbody>
-              {orders.map((o) => (
+              {visible.map((o) => (
                 <tr key={o.id}>
                   <td>
                     <b className="mono" style={{ color: "var(--blue-700)", fontWeight: 500 }}>
@@ -92,7 +113,9 @@ export function AdminList() {
           </table>
         </div>
       ) : (
-        <p className="muted">Antrean kosong.</p>
+        <p className="muted admin-empty">
+          {filter ? `Tidak ada order berstatus ${STATUS_LABEL[filter]}.` : "Antrean kosong."}
+        </p>
       )}
     </Page>
   );
