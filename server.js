@@ -78,10 +78,14 @@ function fmtTime(ts) {
 const STATUS_LABEL = { menunggu: 'Menunggu antrean', diproses: 'Sedang diproses', selesai: 'Selesai', gagal: 'Gagal' };
 const TEMPLATE_LABEL = {
   andalan: 'Creative Suite Reimagined: Bold Creative Editorial (template editorial universal)',
+  'ink-azure': 'Ink & Azure (template editorial biru-putih)',
   app: 'Template dari app',
   sendiri: 'Template sendiri (deskripsi user)'
 };
+const TEMPLATE_INK_AZURE_DESC = 'Video mengikuti rasio pilihan user (9:16 1080×1920 / 16:9 1920×1080 / 1:1 1080×1080) 60FPS, 50 sampai 65 detik mengikuti VO. Motion-design editorial 2D bersih: kartu putih dan mockup/kartu dummy bergerak mengikuti narasi (bukan slideshow/3D). Palet ink navy #0a1430 / putih-paper / gradasi biru #6aa5ff → #2f6df0 → #1a42a8. Headline serif display besar dengan aksen italic biru, tanpa subtitle penuh, tanpa progress bar. 5 scene: hook → penjelasan inti → detail/spek/batas → syarat & risiko jujur → penutup CTA subscribe.';
+const TEMPLATE_DESC = { andalan: null, 'ink-azure': TEMPLATE_INK_AZURE_DESC };
 const TEMPLATE_ANDALAN_DESC = 'Shorts vertikal 9:16 1080×1920 60FPS, 50 sampai 65 detik mengikuti VO. Motion-design editorial 2D: mockup/kartu dummy bergerak mengikuti narasi (bukan slideshow/3D). Palet ink black / deep charcoal / warm canvas / vivid coral / cobalt blue / acid lime. Headline display besar saja, tanpa subtitle penuh, tanpa progress bar. 5 scene: hook → penjelasan inti → detail/spek/batas → syarat & risiko jujur → penutup CTA subscribe.';
+TEMPLATE_DESC.andalan = TEMPLATE_ANDALAN_DESC;
 
 function parseCookies(req) {
   const out = {};
@@ -290,7 +294,7 @@ function masterPromptPackage(req, order) {
 Topik / naskah:
 ${order.topic}
 
-Template: ${TEMPLATE_LABEL[order.template] || order.template}${order.template === 'andalan' ? `\nSpesifikasi template:\n${TEMPLATE_ANDALAN_DESC}` : ''}${order.template === 'sendiri' && order.templateDesc ? `\nDeskripsi template dari user:\n${order.templateDesc}` : ''}
+Template: ${TEMPLATE_LABEL[order.template] || order.template}${TEMPLATE_DESC[order.template] ? `\nSpesifikasi template:\n${TEMPLATE_DESC[order.template]}` : ''}${order.template === 'sendiri' && order.templateDesc ? `\nDeskripsi template dari user:\n${order.templateDesc}` : ''}
 Rasio video: ${order.ratio}
 ${brandLine}
 ${voLine}
@@ -329,7 +333,7 @@ function apiError(res, status, msg) { return sendJson(res, status, { ok: false, 
 // Buat order dari fields+files terparse. Mengembalikan order atau melempar {status,message}.
 function createOrder(user, fields, files) {
   const topic = String(fields.topic || '').trim();
-  const template = ['andalan', 'app', 'sendiri'].includes(fields.template) ? fields.template : 'andalan';
+  const template = ['andalan', 'ink-azure', 'app', 'sendiri'].includes(fields.template) ? fields.template : 'andalan';
   const templateDesc = String(fields.templateDesc || '').trim();
   const brandName = String(fields.brandName || '').trim().slice(0, 80);
   const brandHandle = String(fields.brandHandle || '').trim().slice(0, 40);
@@ -628,6 +632,7 @@ const server = http.createServer(async (req, res) => {
         <div class="field"><label>Topik / naskah</label><textarea name="topic" required maxlength="4000" placeholder="Contoh: Fakta unik tentang kopi, gaya santai, 45 detik..."></textarea></div>
         <div class="field"><label>Template</label>
           <label class="radio"><input type="radio" name="template" value="andalan" checked><span><b>Creative Suite Reimagined: Bold Creative Editorial</b> <span class="badge b-selesai">andalan</span><br><span class="muted">Template editorial universal untuk kanal apa pun — nama kanal di video mengikuti kolom branding di bawah. Shorts 9:16 1080×1920 60FPS, 50 sampai 65 detik mengikuti VO, motion-design editorial 2D (mockup/kartu dummy bergerak mengikuti narasi, bukan slideshow/3D), headline display besar saja tanpa subtitle penuh & tanpa progress bar, 5 scene: hook → penjelasan inti → detail/spek/batas → syarat & risiko jujur → CTA subscribe.</span></span></label>
+          <label class="radio"><input type="radio" name="template" value="ink-azure"><span><b>Ink &amp; Azure</b><br><span class="muted">Editorial biru-putih: ink navy, gradasi biru, headline serif aksen italic biru, kartu putih bersih. 50 sampai 65 detik mengikuti VO, 5 scene hook sampai CTA.</span></span></label>
           <label class="radio"><input type="radio" name="template" value="app"><span><b>Template dari app</b><br><span class="muted">Pilihan template bawaan Neuraly Studio.</span></span></label>
           <label class="radio"><input type="radio" name="template" value="sendiri"><span><b>Template sendiri</b><br><span class="muted">Jelaskan gaya visual yang kamu mau di kolom bawah.</span></span></label>
         </div>
@@ -653,7 +658,7 @@ const server = http.createServer(async (req, res) => {
       if (!user) return redirect(res, '/login');
       const { fields, files } = await parseForm(req, MAX_VO_BYTES + 1024 * 1024);
       const topic = String(fields.topic || '').trim();
-      const template = ['andalan', 'app', 'sendiri'].includes(fields.template) ? fields.template : 'andalan';
+      const template = ['andalan', 'ink-azure', 'app', 'sendiri'].includes(fields.template) ? fields.template : 'andalan';
       const templateDesc = String(fields.templateDesc || '').trim();
       const brandName = String(fields.brandName || '').trim().slice(0, 80);
       const brandHandle = String(fields.brandHandle || '').trim().slice(0, 40);
