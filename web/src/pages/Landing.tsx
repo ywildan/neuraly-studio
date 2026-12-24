@@ -299,8 +299,8 @@ function Template() {
               Creative Suite <em>Reimagined</em>
             </h3>
             <p className="lead" style={{ marginTop: 16 }}>
-              Bold Creative Editorial, template universal untuk kanal apa pun. Kartu visual bergerak mengikuti narasi. Headline display besar saja,
-              tanpa subtitle penuh dan tanpa progress bar.
+              Bold Creative Editorial, template universal untuk kanal apa pun. Mockup dan kartu dummy bergerak mengikuti narasi, bukan slideshow
+              atau 3D. Headline display besar saja, tanpa subtitle penuh dan tanpa progress bar.
             </p>
             <ul className="specs">
               <li>
@@ -313,7 +313,7 @@ function Template() {
                 <small>Durasi</small>50 sampai 65 detik
               </li>
               <li>
-                <small>Palet</small>Ink · Putih · Biru
+                <small>Palet</small>Ink · Charcoal · Warm canvas · Coral · Cobalt · Acid lime
               </li>
             </ul>
             <ul className="scene-list">
