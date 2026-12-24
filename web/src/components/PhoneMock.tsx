@@ -29,7 +29,7 @@ function SceneBody({ i, brand }: { i: number; brand: string }) {
     case 1:
       return (
         <>
-          <div className="sc-tag">Cara kerja</div>
+          <div className="sc-tag">Fakta 02</div>
           <div className="sc-title sm">
             Adenosin <em>diblokir.</em>
           </div>
