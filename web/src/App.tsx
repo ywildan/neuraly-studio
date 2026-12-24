@@ -15,8 +15,8 @@ function Routes() {
   let m: RegExpExecArray | null;
 
   if (path === "/") return <Landing />;
-  if (path === "/login") return <Auth mode="login" />;
-  if (path === "/register") return <Auth mode="register" />;
+  if (path === "/login") return <Auth />;
+  if (path === "/register") return <Auth />;
   if (path === "/dashboard") return <Dashboard />;
   if (path === "/order/new") return <OrderNew />;
   if ((m = /^\/order\/(NS-\d+)$/.exec(path))) return <OrderDetail id={m[1]} />;

@@ -10,8 +10,8 @@ import { Page } from "../components/Layout";
 const TEMPLATES: { k: TemplateKey; t: string; d: string; badge?: boolean }[] = [
   {
     k: "andalan",
-    t: "Creative Suite Reimagined — Bold Creative Editorial",
-    d: "Template editorial universal untuk kanal apa pun — nama kanal di video mengikuti kolom branding di bawah. Shorts 9:16 1080×1920 60FPS, 50–65 detik mengikuti VO, motion-design editorial 2D, headline display besar tanpa subtitle penuh & tanpa progress bar, 5 scene: hook → penjelasan inti → detail/spek/batas → syarat & risiko jujur → CTA subscribe.",
+    t: "Creative Suite Reimagined: Bold Creative Editorial",
+    d: "Template editorial universal untuk kanal apa pun, nama kanal di video mengikuti kolom branding di bawah. Shorts 9:16 1080×1920 60FPS, 50 sampai 65 detik mengikuti VO, motion-design editorial 2D, headline display besar tanpa subtitle penuh & tanpa progress bar, 5 scene: hook → penjelasan inti → detail/spek/batas → syarat & risiko jujur → CTA subscribe.",
     badge: true,
   },
   { k: "app", t: "Template dari app", d: "Pilihan template bawaan Neuraly Studio." },
@@ -176,7 +176,7 @@ export default function OrderNew() {
                 />
               </div>
             </div>
-            <p className="hint">Kosongkan brand bila video tanpa nama kanal — pojok layar akan bersih.</p>
+            <p className="hint">Kosongkan brand bila video tanpa nama kanal, pojok layar akan bersih.</p>
           </section>
 
           {/* 3 */}
@@ -187,7 +187,7 @@ export default function OrderNew() {
             {(
               [
                 ["upload", `VO sendiri (total ${VIDEO_COST} kredit)`, "Upload file audio di bawah."],
-                ["tts", `TTS server (total ${VIDEO_COST + TTS_COST} kredit)`, "Dibuatkan admin dari naskahmu."],
+                ["tts", `TTS server (total ${VIDEO_COST + TTS_COST} kredit)`, "Voice-over dibuat otomatis dari naskahmu."],
               ] as [VoType, string, string][]
             ).map(([k, t, d]) => (
               <label key={k} className={`choice ${f.voType === k ? "on" : ""}`}>
@@ -293,7 +293,7 @@ export default function OrderNew() {
             <div className="note">
               <Icon d={ICONS.clock} size={18} />
               <span>
-                Order aktif: {active}/{MAX_ACTIVE}. Dikerjakan manual oleh admin sesuai antrean.
+                Order aktif: {active}/{MAX_ACTIVE}. Diproses otomatis sesuai urutan antrean.
               </span>
             </div>
             {after < 0 && <p className="err">Saldo kredit tidak cukup untuk order ini.</p>}

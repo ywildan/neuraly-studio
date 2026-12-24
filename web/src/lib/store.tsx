@@ -7,6 +7,9 @@ export type VoType = "upload" | "tts";
 
 export interface User {
   username: string;
+  email?: string;
+  name?: string;
+  avatar?: string;
   credits: number;
   isAdmin: boolean;
 }
@@ -51,7 +54,7 @@ export const STATUS_CLASS: Record<Status, string> = {
   gagal: "failed",
 };
 export const TEMPLATE_LABEL: Record<TemplateKey, string> = {
-  andalan: "Creative Suite Reimagined — Bold Creative Editorial",
+  andalan: "Creative Suite Reimagined: Bold Creative Editorial",
   app: "Template dari app",
   sendiri: "Template sendiri",
 };
@@ -80,8 +83,6 @@ interface Store {
   user: User | null;
   orders: Order[];
   refresh: () => Promise<void>;
-  login: (u: string, p: string) => Promise<Result>;
-  register: (u: string, p: string) => Promise<Result>;
   logout: () => Promise<void>;
   createOrder: (i: NewOrderInput) => Promise<Result>;
   claim: (id: string) => Promise<Result>;
@@ -160,16 +161,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     refresh,
     queuePosition,
     activeCount,
-    async login(u, p) {
-      const r = await api("/api/auth/login", jsonInit({ username: u.trim(), password: p }));
-      if (r.ok) await refresh();
-      return r;
-    },
-    async register(u, p) {
-      const r = await api("/api/auth/register", jsonInit({ username: u.trim(), password: p }));
-      if (r.ok) await refresh();
-      return r;
-    },
     async logout() {
       await api("/api/auth/logout", { method: "POST" });
       setUser(null);

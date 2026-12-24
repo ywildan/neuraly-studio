@@ -75,7 +75,7 @@ export default function Dashboard() {
 
       {shown.length === 0 ? (
         <div style={{ marginTop: 28 }}>
-          <Empty title="Belum ada order" text="Video pertamamu tinggal isi form — cuma butuh satu menit.">
+          <Empty title="Belum ada order" text="Video pertamamu tinggal isi form, cuma butuh satu menit.">
             <Link className="btn btn-halo" to="/order/new">
               <Go>Buat order pertama</Go>
             </Link>

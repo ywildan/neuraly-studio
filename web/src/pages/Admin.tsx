@@ -204,7 +204,7 @@ export function AdminOrder({ id }: { id: string }) {
         </dl>
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 24 }}>
           {o.status === "menunggu" && (
-            <button className="btn btn-halo" disabled={busy} onClick={() => run(() => claim(o.id), `${o.id} diklaim — paket master prompt siap.`)}>
+            <button className="btn btn-halo" disabled={busy} onClick={() => run(() => claim(o.id), `${o.id} diklaim, paket master prompt siap.`)}>
               <Go>Klaim order</Go>
             </button>
           )}
@@ -212,7 +212,7 @@ export function AdminOrder({ id }: { id: string }) {
             <button
               className="btn btn-danger btn-noico"
               disabled={busy}
-              onClick={() => run(() => fail(o.id), "Order ditandai gagal — kredit dikembalikan penuh.")}
+              onClick={() => run(() => fail(o.id), "Order ditandai gagal, kredit dikembalikan penuh.")}
             >
               Tandai gagal
             </button>
@@ -264,7 +264,7 @@ export function AdminOrder({ id }: { id: string }) {
               className="btn btn-ink"
               style={{ marginTop: 18 }}
               disabled={busy || !link.trim()}
-              onClick={() => run(() => fallbackLink(o.id, link.trim()), "Link hasil terpasang — order selesai.")}
+              onClick={() => run(() => fallbackLink(o.id, link.trim()), "Link hasil terpasang, order selesai.")}
             >
               <Go>Pasang link &amp; tandai selesai</Go>
             </button>

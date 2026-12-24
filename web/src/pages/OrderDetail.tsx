@@ -24,12 +24,12 @@ export default function OrderDetail({ id }: { id: string }) {
     },
     {
       t: "Sedang diproses",
-      d: o.claimedAt ? fmtTime(o.claimedAt) : "Admin akan mengklaim ordermu",
+      d: o.claimedAt ? fmtTime(o.claimedAt) : "Menunggu giliran proses",
       s: o.status === "diproses" ? "now" : o.status === "selesai" ? "done" : failed && o.claimedAt ? "done" : "",
     },
     {
       t: failed ? "Gagal" : "Selesai",
-      d: failed ? (o.refunded ? `Kredit ${o.creditCharged ?? (o.voType === "tts" ? VIDEO_COST + TTS_COST : VIDEO_COST)} dikembalikan` : "Order dibatalkan admin") : o.doneAt ? fmtTime(o.doneAt) : "Video siap diunduh",
+      d: failed ? (o.refunded ? `Kredit ${o.creditCharged ?? (o.voType === "tts" ? VIDEO_COST + TTS_COST : VIDEO_COST)} dikembalikan` : "Order dibatalkan") : o.doneAt ? fmtTime(o.doneAt) : "Video siap diunduh",
       s: o.status === "selesai" ? "done" : failed ? "bad" : "",
     },
   ];
@@ -105,8 +105,8 @@ export default function OrderDetail({ id }: { id: string }) {
           {o.status === "menunggu" && (
             <div className="panel queue-box">
               <span className="eyebrow">Posisi antrean</span>
-              <div className="pos">{pos ?? "–"}</div>
-              <p className="muted">Sabar ya — ordermu akan segera diklaim admin.</p>
+              <div className="pos">{pos ?? "Belum ada"}</div>
+              <p className="muted">Ordermu sudah masuk antrean dan akan diproses otomatis sesuai giliran.</p>
             </div>
           )}
           {o.status === "diproses" && (
@@ -115,7 +115,7 @@ export default function OrderDetail({ id }: { id: string }) {
               <div className="reel">
                 <Icon d={ICONS.film} size={34} />
               </div>
-              <p className="muted">Admin sedang menggarap videomu. Status diperbarui otomatis begitu selesai.</p>
+              <p className="muted">Videomu sedang dirender. Status diperbarui otomatis begitu selesai.</p>
             </div>
           )}
           {o.status === "selesai" && (
@@ -143,7 +143,7 @@ export default function OrderDetail({ id }: { id: string }) {
           {failed && (
             <div className="note" style={{ margin: 0 }}>
               <Icon d={ICONS.clock} size={18} />
-              <span>Order gagal dikerjakan. {o.refunded ? `Kredit ${o.creditCharged ?? (o.voType === "tts" ? VIDEO_COST + TTS_COST : VIDEO_COST)} sudah dikembalikan.` : ""}</span>
+              <span>Order gagal diproses. {o.refunded ? `Kredit ${o.creditCharged ?? (o.voType === "tts" ? VIDEO_COST + TTS_COST : VIDEO_COST)} sudah dikembalikan.` : ""}</span>
             </div>
           )}
           <Link className="btn btn-ghost btn-block" to="/order/new">

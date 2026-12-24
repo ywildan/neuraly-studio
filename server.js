@@ -18,6 +18,11 @@ const ADMIN_USER = process.env.ADMIN_USER || 'admin-demo';
 const ADMIN_PASS = process.env.ADMIN_PASS || '';
 const DEMO_USER = process.env.DEMO_USER || 'demo';
 const DEMO_PASS = process.env.DEMO_PASS || '';
+const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || 'https://studio.neuraly.web.id').replace(/\/+$/, '');
+const PUBLIC_HOST = (() => { try { return new URL(PUBLIC_BASE_URL).hostname; } catch { return 'studio.neuraly.web.id'; } })();
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET || '';
+const ADMIN_EMAILS = new Set(String(process.env.ADMIN_EMAILS || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean));
 const START_CREDITS = 10;
 const VIDEO_COST = 2;
 const TTS_COST = 3;
@@ -72,11 +77,11 @@ function fmtTime(ts) {
 }
 const STATUS_LABEL = { menunggu: 'Menunggu antrean', diproses: 'Sedang diproses', selesai: 'Selesai', gagal: 'Gagal' };
 const TEMPLATE_LABEL = {
-  andalan: 'Creative Suite Reimagined — Bold Creative Editorial (template editorial universal)',
+  andalan: 'Creative Suite Reimagined: Bold Creative Editorial (template editorial universal)',
   app: 'Template dari app',
   sendiri: 'Template sendiri (deskripsi user)'
 };
-const TEMPLATE_ANDALAN_DESC = 'Shorts vertikal 9:16 1080×1920 60FPS, 50–65 detik mengikuti VO. Motion-design editorial 2D: mockup/kartu dummy bergerak mengikuti narasi (bukan slideshow/3D). Palet ink black / deep charcoal / warm canvas / vivid coral / cobalt blue / acid lime. Headline display besar saja, tanpa subtitle penuh, tanpa progress bar. 5 scene: hook → penjelasan inti → detail/spek/batas → syarat & risiko jujur → penutup CTA subscribe.';
+const TEMPLATE_ANDALAN_DESC = 'Shorts vertikal 9:16 1080×1920 60FPS, 50 sampai 65 detik mengikuti VO. Motion-design editorial 2D: mockup/kartu dummy bergerak mengikuti narasi (bukan slideshow/3D). Palet ink black / deep charcoal / warm canvas / vivid coral / cobalt blue / acid lime. Headline display besar saja, tanpa subtitle penuh, tanpa progress bar. 5 scene: hook → penjelasan inti → detail/spek/batas → syarat & risiko jujur → penutup CTA subscribe.';
 
 function parseCookies(req) {
   const out = {};
@@ -93,16 +98,48 @@ function currentUser(req) {
   if (!sess || sess.expires < Date.now()) return null;
   return findUser(sess.username) || null;
 }
+const cookieSecure = PUBLIC_BASE_URL.startsWith('https://') ? '; Secure' : '';
+function appendCookie(res, cookie) {
+  const prev = res.getHeader('Set-Cookie');
+  res.setHeader('Set-Cookie', prev ? [].concat(prev, cookie) : cookie);
+}
 function createSession(res, username) {
   const token = crypto.randomBytes(32).toString('hex');
   db.sessions[sha256(token)] = { username, expires: Date.now() + 7 * 24 * 3600 * 1000 };
   saveDb();
-  res.setHeader('Set-Cookie', `ns_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${7 * 24 * 3600}`);
+  appendCookie(res, `ns_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${7 * 24 * 3600}${cookieSecure}`);
 }
 function destroySession(req, res) {
   const token = parseCookies(req).ns_session;
   if (token) { delete db.sessions[sha256(token)]; saveDb(); }
-  res.setHeader('Set-Cookie', 'ns_session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0');
+  appendCookie(res, `ns_session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${cookieSecure}`);
+}
+function googleConfigured() { return !!(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET); }
+function uniqueUsername(email) {
+  const base = String(email || 'user').split('@')[0].toLowerCase().replace(/[^a-z0-9_.-]+/g, '.').replace(/^[.-]+|[.-]+$/g, '').slice(0, 24) || 'user';
+  let name = base.length >= 3 ? base : base + '.user';
+  let i = 2;
+  while (findUser(name)) name = `${base.slice(0, 20)}.${i++}`;
+  return name;
+}
+function upsertGoogleUser(profile) {
+  const email = String(profile.email || '').trim().toLowerCase();
+  let user = db.users.find(u => u.googleSub === profile.sub) || db.users.find(u => String(u.email || '').toLowerCase() === email);
+  if (!user) {
+    user = {
+      username: uniqueUsername(email), passHash: '', credits: START_CREDITS,
+      isAdmin: ADMIN_EMAILS.has(email), createdAt: Date.now(),
+    };
+    db.users.push(user);
+  }
+  user.googleSub = profile.sub;
+  user.email = email;
+  user.name = String(profile.name || '').slice(0, 80);
+  user.avatar = String(profile.picture || '').slice(0, 500);
+  if (ADMIN_EMAILS.has(email)) user.isAdmin = true;
+  user.lastLoginAt = Date.now();
+  saveDb();
+  return user;
 }
 
 function readBody(req, limit) {
@@ -163,7 +200,7 @@ function layout(title, user, body, wide) {
     ? `<a href="/dashboard">Dashboard</a><a href="/order/new">Order baru</a>${user.isAdmin ? '<a href="/admin">Panel Admin</a>' : ''}<span class="pill-credit">${esc(user.username)} · ${user.credits} kredit</span><form method="post" action="/logout" class="inline"><button class="linkbtn" type="submit">Keluar</button></form>`
     : `<a href="/login">Masuk</a><a class="btn btn-sm" href="/register">Daftar gratis</a>`;
   return `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)} — Neuraly Studio</title>
+<title>${esc(title)} | Neuraly Studio</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=JetBrains+Mono:wght@500;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/style.css">
@@ -187,10 +224,10 @@ table{width:100%;border-collapse:collapse;margin-top:16px}th,td{padding:12px 10p
 .price{font-family:var(--font-display);font-size:30px;color:var(--lime)}
 .btn.danger{background:var(--coral);color:#fff}
 </style></head><body>
-<div style="background:var(--cobalt);color:#fff;font-family:var(--font-mono);font-size:.78rem;text-align:center;padding:8px 14px">DEMO — antrean dikerjakan manual oleh admin · kredit demo tidak bisa dibeli/diuangkan</div>
+<div style="background:var(--cobalt);color:#fff;font-family:var(--font-mono);font-size:.78rem;text-align:center;padding:8px 14px">Antrean dibuka · proses otomatis · bayar pakai kredit</div>
 <header class="site-header has-pill"><div class="container bar"><a class="logo" href="/"><span class="mk">N</span>Neuraly<em>Studio</em></a><button class="btn btn-ghost btn-sm nav-toggle" id="navToggle" aria-expanded="false" aria-controls="nav">Menu</button><nav class="nav" id="nav" aria-label="Navigasi utama">${nav}</nav></div></header>
 <main>${wide ? body : `<div class="container" style="padding-top:10px;padding-bottom:70px">${body}</div>`}</main>
-<footer class="site-footer"><div class="container foot"><div class="foot-big" aria-hidden="true">Neuraly<br>Studio</div><div class="links"><a href="/">Beranda</a><a href="/dashboard">Dashboard</a><a href="/order/new">Order baru</a><a href="/admin">Panel admin</a></div><p class="mono">Neuraly Studio — versi DEMO, order dikerjakan manual oleh admin.</p></div></footer>
+<footer class="site-footer"><div class="container foot"><div class="foot-big" aria-hidden="true">Neuraly<br>Studio</div><div class="links"><a href="/">Beranda</a><a href="/dashboard">Dashboard</a><a href="/order/new">Order baru</a></div><p class="mono">Neuraly Studio — topik masuk, video keluar.</p></div></footer>
 <script>var t=document.getElementById('navToggle'),n=document.getElementById('nav');if(t&&n){t.onclick=function(){var o=n.classList.toggle('open');t.setAttribute('aria-expanded',o);t.textContent=o?'Tutup':'Menu';};}</script>
 </body></html>`;
 }
@@ -214,8 +251,31 @@ function queuePosition(order) {
   return waiting.findIndex(o => o.id === order.id) + 1;
 }
 function publicBase(req) {
-  const proto = req.headers['x-forwarded-proto'] || 'http';
-  return `${proto}://${req.headers.host}`;
+  return PUBLIC_BASE_URL;
+}
+function publicQueue() {
+  const active = db.orders
+    .filter(o => ['menunggu', 'diproses'].includes(o.status))
+    .sort((a, b) => a.createdAt - b.createdAt);
+  let pos = 0;
+  return {
+    ok: true,
+    updatedAt: Date.now(),
+    counts: {
+      menunggu: db.orders.filter(o => o.status === 'menunggu').length,
+      diproses: db.orders.filter(o => o.status === 'diproses').length,
+      selesai: db.orders.filter(o => o.status === 'selesai').length,
+    },
+    orders: active.slice(0, 30).map(o => ({
+      id: o.id,
+      status: o.status,
+      position: o.status === 'menunggu' ? ++pos : null,
+      ratio: o.ratio,
+      voType: o.voType,
+      createdAt: o.createdAt,
+      claimedAt: o.claimedAt || null,
+    })),
+  };
 }
 function masterPromptPackage(req, order) {
   const base = publicBase(req);
@@ -249,7 +309,7 @@ Jangan membagikan token di atas ke siapa pun.`;
 
 
 // ---------- API JSON (UI React) ----------
-function publicUser(u) { return u ? { username: u.username, credits: u.credits, isAdmin: !!u.isAdmin } : null; }
+function publicUser(u) { return u ? { username: u.username, email: u.email || '', name: u.name || '', avatar: u.avatar || '', credits: u.credits, isAdmin: !!u.isAdmin } : null; }
 function publicOrder(o) {
   return {
     id: o.id, username: o.username, topic: o.topic, template: o.template,
@@ -361,30 +421,82 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 202, { ok: true, deploy: 'started' });
     }
     if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'neuraly-studio', orders: db.orders.length });
+    const requestHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(':')[0].toLowerCase();
+    if ((requestHost === 'neuraly.web.id' || requestHost === 'www.neuraly.web.id') && PUBLIC_HOST !== requestHost) {
+      res.writeHead(308, { Location: PUBLIC_BASE_URL + req.url });
+      return res.end();
+    }
+    if (p === '/api/queue/public' && req.method === 'GET') {
+      res.setHeader('Cache-Control', 'no-store');
+      return sendJson(res, 200, publicQueue());
+    }
+    if (p === '/auth/google' && req.method === 'GET') {
+      if (!googleConfigured()) return redirect(res, '/login?auth_error=google_not_configured');
+      const state = crypto.randomBytes(24).toString('hex');
+      const verifier = crypto.randomBytes(32).toString('base64url');
+      const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+      appendCookie(res, `ns_oauth_state=${state}; HttpOnly; Path=/auth/google; SameSite=Lax; Max-Age=600${cookieSecure}`);
+      appendCookie(res, `ns_oauth_verifier=${verifier}; HttpOnly; Path=/auth/google; SameSite=Lax; Max-Age=600${cookieSecure}`);
+      const params = new URLSearchParams({
+        client_id: GOOGLE_CLIENT_ID,
+        redirect_uri: `${PUBLIC_BASE_URL}/auth/google/callback`,
+        response_type: 'code',
+        scope: 'openid email profile',
+        state,
+        code_challenge: challenge,
+        code_challenge_method: 'S256',
+        prompt: 'select_account',
+      });
+      res.writeHead(302, { Location: `https://accounts.google.com/o/oauth2/v2/auth?${params}` });
+      return res.end();
+    }
+    if (p === '/auth/google/callback' && req.method === 'GET') {
+      const cookies = parseCookies(req);
+      appendCookie(res, `ns_oauth_state=; HttpOnly; Path=/auth/google; SameSite=Lax; Max-Age=0${cookieSecure}`);
+      appendCookie(res, `ns_oauth_verifier=; HttpOnly; Path=/auth/google; SameSite=Lax; Max-Age=0${cookieSecure}`);
+      const code = url.searchParams.get('code') || '';
+      const state = url.searchParams.get('state') || '';
+      if (!googleConfigured() || !code || !state || state !== cookies.ns_oauth_state || !cookies.ns_oauth_verifier) {
+        return redirect(res, '/login?auth_error=google_failed');
+      }
+      try {
+        const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            code,
+            client_id: GOOGLE_CLIENT_ID,
+            client_secret: GOOGLE_CLIENT_SECRET,
+            redirect_uri: `${PUBLIC_BASE_URL}/auth/google/callback`,
+            grant_type: 'authorization_code',
+            code_verifier: cookies.ns_oauth_verifier,
+          }),
+        });
+        const tokenData = await tokenRes.json().catch(() => ({}));
+        if (!tokenRes.ok || !tokenData.access_token) throw new Error('token exchange gagal');
+        const profileRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+          headers: { Authorization: `Bearer ${tokenData.access_token}` },
+        });
+        const profile = await profileRes.json().catch(() => ({}));
+        if (!profileRes.ok || !profile.sub || !profile.email || profile.email_verified !== true) {
+          throw new Error('profil Google tidak valid');
+        }
+        const googleUser = upsertGoogleUser(profile);
+        createSession(res, googleUser.username);
+        return redirect(res, googleUser.isAdmin ? '/admin' : '/dashboard');
+      } catch (err) {
+        console.error('Google OAuth gagal:', err.message);
+        return redirect(res, '/login?auth_error=google_failed');
+      }
+    }
 
     // ---------- API JSON untuk UI React ----------
     if (p === '/api/bootstrap' && req.method === 'GET') {
       const orders = !user ? [] : (user.isAdmin ? db.orders : db.orders.filter(o => o.username === user.username));
       return sendJson(res, 200, { ok: true, user: publicUser(user), orders: orders.map(publicOrder) });
     }
-    if (p === '/api/auth/login' && req.method === 'POST') {
-      const body = await readJson(req);
-      const u = findUser(String(body.username || '').trim());
-      if (!u || !verifyPassword(String(body.password || ''), u.passHash)) return apiError(res, 401, 'Username atau password salah.');
-      createSession(res, u.username);
-      return sendJson(res, 200, { ok: true, admin: !!u.isAdmin, user: publicUser(u) });
-    }
-    if (p === '/api/auth/register' && req.method === 'POST') {
-      const body = await readJson(req);
-      const username = String(body.username || '').trim();
-      const password = String(body.password || '');
-      if (!/^[A-Za-z0-9_.-]{3,32}$/.test(username)) return apiError(res, 400, 'Username tidak valid (3–32 karakter: huruf, angka, _ . -).');
-      if (password.length < 6) return apiError(res, 400, 'Password minimal 6 karakter.');
-      if (findUser(username)) return apiError(res, 409, 'Username sudah dipakai.');
-      const nu = { username, passHash: hashPassword(password), credits: START_CREDITS, isAdmin: false, createdAt: Date.now() };
-      db.users.push(nu); saveDb();
-      createSession(res, username);
-      return sendJson(res, 200, { ok: true, user: publicUser(nu) });
+    if ((p === '/api/auth/login' || p === '/api/auth/register') && req.method === 'POST') {
+      return apiError(res, 410, 'Masuk dan daftar sekarang memakai Google.');
     }
     if (p === '/api/auth/logout' && req.method === 'POST') {
       destroySession(req, res);
@@ -451,7 +563,7 @@ const server = http.createServer(async (req, res) => {
       <div class="steps">
         <article class="card step"><span class="num">1</span><h3 class="h-md">Tulis order</h3><p class="muted">Daftar dapat <b>10 kredit</b>. Isi topik/naskah, pilih template dan rasio 9:16 / 16:9 / 1:1. Nama kanal boleh dikosongkan.</p></article>
         <article class="card step"><span class="num">2</span><h3 class="h-md">Pilih suara</h3><p class="muted">Generate video ${VIDEO_COST} kredit; VO sendiri atau tambah TTS server +${TTS_COST} kredit. Order masuk antrean, maks ${MAX_ACTIVE} order aktif.</p></article>
-        <article class="card step"><span class="num">3</span><h3 class="h-md">Unduh MP4</h3><p class="muted">Admin mengerjakan videomu. Begitu status Selesai, tombol unduh muncul di dashboard.</p></article>
+        <article class="card step"><span class="num">3</span><h3 class="h-md">Unduh MP4</h3><p class="muted">Sistem memproses videomu secara otomatis. Begitu status Selesai, tombol unduh muncul di dashboard.</p></article>
       </div></div></section>
       <section class="section" style="padding-top:0"><div class="container">
       <div class="section-head"><span class="kicker">Harga kredit</span><h2 class="h-lg">Bayar pakai kredit.</h2></div>
@@ -471,18 +583,6 @@ const server = http.createServer(async (req, res) => {
         <button class="btn btn-block btn-lg" type="submit">Daftar & dapat ${START_CREDITS} kredit</button>
       </form><p class="muted">Sudah punya akun? <a class="link" href="/login">Masuk</a></p></div>`));
     }
-    if (p === '/register' && req.method === 'POST') {
-      const { fields } = await parseForm(req, 1024 * 1024);
-      const username = String(fields.username || '').trim();
-      const password = String(fields.password || '');
-      if (!/^[A-Za-z0-9_.-]{3,32}$/.test(username)) return errorPage(res, user, 400, 'Username tidak valid (3–32 karakter: huruf, angka, _ . -).');
-      if (password.length < 6) return errorPage(res, user, 400, 'Password minimal 6 karakter.');
-      if (findUser(username)) return errorPage(res, user, 409, 'Username sudah dipakai.');
-      db.users.push({ username, passHash: hashPassword(password), credits: START_CREDITS, isAdmin: false, createdAt: Date.now() });
-      saveDb();
-      createSession(res, username);
-      return redirect(res, '/dashboard');
-    }
     if (p === '/login' && req.method === 'GET') {
       return sendHtml(res, 200, layout('Masuk', user, `<div class="auth-card card" style="margin:36px auto"><span class="kicker">Balik lagi, kreator</span><h1 class="h-md" style="margin:8px 0 18px">Masuk</h1>
       <form method="post" action="/login">
@@ -490,15 +590,6 @@ const server = http.createServer(async (req, res) => {
         <div class="field"><label>Password</label><input type="password" name="password" required></div>
         <button class="btn btn-block btn-lg" type="submit">Masuk</button>
       </form><p class="muted">Belum punya akun? <a class="link" href="/register">Daftar</a></p></div>`));
-    }
-    if (p === '/login' && req.method === 'POST') {
-      const { fields } = await parseForm(req, 1024 * 1024);
-      const u = findUser(String(fields.username || '').trim());
-      if (!u || !verifyPassword(String(fields.password || ''), u.passHash)) {
-        return errorPage(res, user, 401, 'Username atau password salah.');
-      }
-      createSession(res, u.username);
-      return redirect(res, u.isAdmin ? '/admin' : '/dashboard');
     }
     if (p === '/logout' && req.method === 'POST') { destroySession(req, res); return redirect(res, '/'); }
 
@@ -530,7 +621,7 @@ const server = http.createServer(async (req, res) => {
       <form method="post" action="/order" enctype="multipart/form-data">
         <div class="field"><label>Topik / naskah</label><textarea name="topic" required maxlength="4000" placeholder="Contoh: Fakta unik tentang kopi, gaya santai, 45 detik..."></textarea></div>
         <div class="field"><label>Template</label>
-          <label class="radio"><input type="radio" name="template" value="andalan" checked><span><b>Creative Suite Reimagined — Bold Creative Editorial</b> <span class="badge b-selesai">andalan</span><br><span class="muted">Template editorial universal untuk kanal apa pun — nama kanal di video mengikuti kolom branding di bawah. Shorts 9:16 1080×1920 60FPS, 50–65 detik mengikuti VO, motion-design editorial 2D (mockup/kartu dummy bergerak mengikuti narasi, bukan slideshow/3D), headline display besar saja tanpa subtitle penuh & tanpa progress bar, 5 scene: hook → penjelasan inti → detail/spek/batas → syarat & risiko jujur → CTA subscribe.</span></span></label>
+          <label class="radio"><input type="radio" name="template" value="andalan" checked><span><b>Creative Suite Reimagined: Bold Creative Editorial</b> <span class="badge b-selesai">andalan</span><br><span class="muted">Template editorial universal untuk kanal apa pun — nama kanal di video mengikuti kolom branding di bawah. Shorts 9:16 1080×1920 60FPS, 50 sampai 65 detik mengikuti VO, motion-design editorial 2D (mockup/kartu dummy bergerak mengikuti narasi, bukan slideshow/3D), headline display besar saja tanpa subtitle penuh & tanpa progress bar, 5 scene: hook → penjelasan inti → detail/spek/batas → syarat & risiko jujur → CTA subscribe.</span></span></label>
           <label class="radio"><input type="radio" name="template" value="app"><span><b>Template dari app</b><br><span class="muted">Pilihan template bawaan Neuraly Studio.</span></span></label>
           <label class="radio"><input type="radio" name="template" value="sendiri"><span><b>Template sendiri</b><br><span class="muted">Jelaskan gaya visual yang kamu mau di kolom bawah.</span></span></label>
         </div>
@@ -544,7 +635,7 @@ const server = http.createServer(async (req, res) => {
           <select name="ratio"><option value="9:16">9:16 — vertikal (Shorts/Reels/TikTok)</option><option value="16:9">16:9 — horizontal (YouTube)</option><option value="1:1">1:1 — persegi</option></select></div>
         <div class="field"><label>Voice-over</label>
           <label class="radio"><input type="radio" name="voType" value="upload" checked><span><b>VO sendiri (total ${VIDEO_COST} kredit)</b><br><span class="muted">Upload file audio di bawah.</span></span></label>
-          <label class="radio"><input type="radio" name="voType" value="tts"><span><b>TTS server (total ${VIDEO_COST + TTS_COST} kredit)</b><br><span class="muted">Dibuatkan admin dari naskahmu (dibuatkan admin).</span></span></label>
+          <label class="radio"><input type="radio" name="voType" value="tts"><span><b>TTS server (total ${VIDEO_COST + TTS_COST} kredit)</b><br><span class="muted">Voice-over dibuat otomatis dari naskahmu.</span></span></label>
         </div>
         <div class="field"><label>File VO (mp3/wav/m4a/ogg, maks 50 MB — wajib bila VO sendiri)</label>
         <input type="file" name="voFile" accept="audio/*,.mp3,.wav,.m4a,.ogg"></div>

@@ -14,7 +14,7 @@ function goSection(id: string, route: string) {
 
 export function Logo() {
   return (
-    <Link to="/" className="logo" aria-label="Neuraly Studio — beranda">
+    <Link to="/" className="logo" aria-label="Neuraly Studio, beranda">
       <span className="logo-mark">
         <i />
         <i />
@@ -59,6 +59,7 @@ export function Header() {
   const sections: [string, string][] = [
     ["how", "Cara kerja"],
     ["template", "Template"],
+    ["antrean", "Antrean live"],
     ["harga", "Harga"],
     ["faq", "FAQ"],
   ];
@@ -107,11 +108,8 @@ export function Header() {
             </>
           ) : (
             <>
-              <Link to="/login" className="text-btn nav-links">
-                Masuk
-              </Link>
-              <Link to="/register" className="btn btn-sm nav-links">
-                <Go>Daftar gratis</Go>
+              <Link to="/login" className="btn btn-sm nav-links">
+                <Go>Masuk dengan Google</Go>
               </Link>
             </>
           )}
@@ -135,9 +133,8 @@ export function Header() {
                 {l}
               </button>
             ))}
-            <Link to="/login">Masuk</Link>
-            <Link to="/register" className="btn">
-              <Go>Daftar gratis</Go>
+            <Link to="/login" className="btn">
+              <Go>Masuk dengan Google</Go>
             </Link>
           </>
         )}
@@ -157,7 +154,7 @@ export function Footer() {
           <div>
             <Logo />
             <p className="muted" style={{ marginTop: 18, maxWidth: "34ch" }}>
-              Kirim topik, kami garap videonya sampai siap upload. Voice-over sendiri atau TTS, untuk kanal apa pun.
+              Kirim topik, sistem memproses videonya sampai siap upload. Voice-over sendiri atau TTS, untuk kanal apa pun.
             </p>
           </div>
           <div>
@@ -192,10 +189,7 @@ export function Footer() {
               ) : (
                 <>
                   <li>
-                    <Link to="/login">Masuk</Link>
-                  </li>
-                  <li>
-                    <Link to="/register">Daftar gratis</Link>
+                    <Link to="/login">Masuk dengan Google</Link>
                   </li>
                 </>
               )}
@@ -207,7 +201,7 @@ export function Footer() {
         </div>
         <div className="foot-base">
           <span>© {new Date().getFullYear()} Neuraly Studio</span>
-          <span>neuraly.web.id</span>
+          <span>studio.neuraly.web.id</span>
           <span>v2.0 · Redesign</span>
         </div>
       </div>
