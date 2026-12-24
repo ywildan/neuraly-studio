@@ -433,18 +433,18 @@ export default function OrderNew() {
 
           <div className="wizard-nav">
             {step > 0 ? (
-              <button type="button" className="btn btn-ghost" onClick={goBack} disabled={busy}>
+              <button type="button" className="btn btn-ghost btn-noico wizard-btn" onClick={goBack} disabled={busy}>
                 Kembali
               </button>
             ) : (
-              <span />
+              <span className="wizard-nav-spacer" aria-hidden="true" />
             )}
             {step < 6 ? (
-              <button key="wizard-next" type="button" className="btn btn-halo btn-noico" onClick={goNext}>
+              <button key="wizard-next" type="button" className="btn btn-noico wizard-btn" onClick={goNext}>
                 <Go icon={false}>{returnToInvoice ? "Kembali ke invoice" : step === 5 ? "Lihat invoice" : "Lanjut"}</Go>
               </button>
             ) : (
-              <button key="wizard-submit" type="button" className="btn btn-lg btn-halo btn-noico" onClick={createOrderNow} disabled={after < 0 || busy}>
+              <button key="wizard-submit" type="button" className="btn btn-noico wizard-btn" onClick={createOrderNow} disabled={after < 0 || busy}>
                 <Go icon={false}>{busy ? "Mengirim…" : "Buat order"}</Go>
               </button>
             )}

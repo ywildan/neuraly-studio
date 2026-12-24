@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Link, scrollToId } from "../lib/router";
 import { MAX_ACTIVE, START_CREDITS, STATUS_CLASS, STATUS_LABEL, TTS_COST, VIDEO_COST, useStore } from "../lib/store";
 import type { Status } from "../lib/store";
-import { Go, ICONS, Icon, Reveal } from "../components/ui";
+import { Go, Reveal } from "../components/ui";
 import { PhoneMock, SCENES } from "../components/PhoneMock";
 
 /* ───────── hero ───────── */
@@ -49,55 +49,6 @@ function Head({ kicker, children, lead }: { kicker: string; children: ReactNode;
         {lead && <p className="lead">{lead}</p>}
       </div>
     </Reveal>
-  );
-}
-
-/* ───────── cara kerja ───────── */
-function Steps() {
-  const steps = [
-    {
-      ic: ICONS.pen,
-      t: "Tulis order",
-      p: (
-        <>
-          Akun baru dapat <b>{START_CREDITS} kredit</b>. Isi topik atau naskah, pilih template dan rasio. Nama kanal boleh dikosongkan.
-        </>
-      ),
-    },
-    {
-      ic: ICONS.mic,
-      t: "Pilih suara",
-      p: (
-        <>
-          Video {VIDEO_COST} kredit. Upload voice-over sendiri, atau tambah TTS server +{TTS_COST} kredit. Maks {MAX_ACTIVE} order aktif
-          per akun.
-        </>
-      ),
-    },
-    {
-      ic: ICONS.download,
-      t: "Unduh MP4",
-      p: <>Order masuk antrean dan statusnya bisa dipantau di dashboard. Begitu Selesai, tombol unduh MP4 muncul di sana.</>,
-    },
-  ];
-  return (
-    <section className="section" id="how">
-      <div className="wrap">
-        <Head kicker="Cara kerja">Dari topik sampai MP4</Head>
-        <div className="steps">
-          {steps.map((s, i) => (
-            <Reveal key={s.t} delay={i * 80} className="step">
-              <div className="no">0{i + 1}</div>
-              <div className="ic">
-                <Icon d={s.ic} />
-              </div>
-              <h3 className="h3">{s.t}</h3>
-              <p>{s.p}</p>
-            </Reveal>
-          ))}
-        </div>
-      </div>
-    </section>
   );
 }
 
@@ -419,7 +370,6 @@ export default function Landing() {
   return (
     <>
       <Hero />
-      <Steps />
       <PublicQueue />
       <Template />
       <Features />

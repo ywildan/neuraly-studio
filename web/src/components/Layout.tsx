@@ -57,7 +57,6 @@ export function Header() {
   };
 
   const sections: [string, string][] = [
-    ["how", "Cara kerja"],
     ["template", "Template"],
     ["antrean", "Antrean"],
     ["harga", "Harga"],
@@ -160,9 +159,6 @@ export function Footer() {
           <div>
             <h4>Jelajah</h4>
             <ul>
-              <li>
-                <button onClick={() => goSection("how", route)}>Cara kerja</button>
-              </li>
               <li>
                 <button onClick={() => goSection("template", route)}>Template</button>
               </li>
