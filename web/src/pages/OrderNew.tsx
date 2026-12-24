@@ -99,13 +99,13 @@ export default function OrderNew() {
     setStep(s);
   };
 
-  const submit = async (e: FormEvent) => {
+  const onFormSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (busy) return;
-    if (step !== 6) {
-      goNext();
-      return;
-    }
+    if (step < 6) goNext();
+  };
+
+  const createOrderNow = async () => {
+    if (busy || step !== 6) return;
     for (let s = 0; s < 6; s++) {
       const problem = stepError(s);
       if (problem) {
@@ -146,7 +146,7 @@ export default function OrderNew() {
         </div>
       </div>
 
-      <form className="wizard" onSubmit={submit}>
+      <form className="wizard" onSubmit={onFormSubmit}>
         <div className="wizard-card">
           <div className="wizard-top">
             <span className="eyebrow">
@@ -440,12 +440,12 @@ export default function OrderNew() {
               <span />
             )}
             {step < 6 ? (
-              <button type="button" className="btn btn-halo" onClick={goNext}>
-                <Go>{returnToInvoice ? "Kembali ke invoice" : step === 5 ? "Lihat invoice" : "Lanjut"}</Go>
+              <button key="wizard-next" type="button" className="btn btn-halo btn-noico" onClick={goNext}>
+                <Go icon={false}>{returnToInvoice ? "Kembali ke invoice" : step === 5 ? "Lihat invoice" : "Lanjut"}</Go>
               </button>
             ) : (
-              <button type="submit" className="btn btn-lg btn-halo" disabled={after < 0 || busy}>
-                <Go>{busy ? "Mengirim…" : "Buat order"}</Go>
+              <button key="wizard-submit" type="button" className="btn btn-lg btn-halo btn-noico" onClick={createOrderNow} disabled={after < 0 || busy}>
+                <Go icon={false}>{busy ? "Mengirim…" : "Buat order"}</Go>
               </button>
             )}
           </div>
