@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState } from "rea
 import type { ReactNode } from "react";
 
 export type Status = "menunggu" | "diproses" | "selesai" | "gagal";
-export type TemplateKey = "andalan" | "app" | "sendiri";
+export type TemplateKey = "ink-azure" | "andalan" | "app" | "sendiri";
 export type VoType = "upload" | "tts";
 
 export interface User {
@@ -54,6 +54,7 @@ export const STATUS_CLASS: Record<Status, string> = {
   gagal: "failed",
 };
 export const TEMPLATE_LABEL: Record<TemplateKey, string> = {
+  "ink-azure": "Ink & Azure",
   andalan: "Creative Suite Reimagined: Bold Creative Editorial",
   app: "Template dari app",
   sendiri: "Template sendiri",

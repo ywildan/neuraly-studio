@@ -292,15 +292,15 @@ function Template() {
           <div style={{ position: "relative" }}>
             <div className="tags">
               <span className="tag solid">Andalan</span>
-              <span className="tag">Universal</span>
+              <span className="tag">Halaman utama</span>
               <span className="tag">2D motion</span>
             </div>
             <h3 className="h2" style={{ fontSize: "clamp(2.2rem,4.4vw,3.6rem)" }}>
-              Creative Suite <em>Reimagined</em>
+              Ink &amp; <em>Azure</em>
             </h3>
             <p className="lead" style={{ marginTop: 16 }}>
-              Bold Creative Editorial, template universal untuk kanal apa pun. Mockup dan kartu dummy bergerak mengikuti narasi, bukan slideshow
-              atau 3D. Headline display besar saja, tanpa subtitle penuh dan tanpa progress bar.
+              Template editorial sesuai gaya halaman utama ini. Kartu putih bersih bergerak mengikuti narasi, bukan slideshow atau 3D. Headline
+              serif display besar aksen italic biru, tanpa subtitle penuh dan tanpa progress bar.
             </p>
             <ul className="specs">
               <li>
@@ -313,7 +313,7 @@ function Template() {
                 <small>Durasi</small>50 sampai 65 detik
               </li>
               <li>
-                <small>Palet</small>Ink · Charcoal · Warm canvas · Coral · Cobalt · Acid lime
+                <small>Palet</small>Ink · Putih · Biru
               </li>
             </ul>
             <ul className="scene-list">

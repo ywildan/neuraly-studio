@@ -9,10 +9,15 @@ import { Page } from "../components/Layout";
 
 const TEMPLATES: { k: TemplateKey; t: string; d: string; badge?: boolean }[] = [
   {
+    k: "ink-azure",
+    t: "Ink & Azure",
+    d: "Template editorial sesuai gaya halaman utama Neuraly Studio, nama kanal di video mengikuti kolom branding di bawah. Shorts 9:16 1080×1920 60FPS, 50 sampai 65 detik mengikuti VO, motion-design editorial 2D dengan kartu putih bersih bergerak mengikuti narasi (bukan slideshow/3D), palet ink navy, putih, dan gradasi biru, headline serif display besar aksen italic biru tanpa subtitle penuh & tanpa progress bar, 5 scene: hook → penjelasan inti → detail/spek/batas → syarat & risiko jujur → CTA subscribe.",
+    badge: true,
+  },
+  {
     k: "andalan",
     t: "Creative Suite Reimagined: Bold Creative Editorial",
     d: "Template editorial universal untuk kanal apa pun, nama kanal di video mengikuti kolom branding di bawah. Shorts 9:16 1080×1920 60FPS, 50 sampai 65 detik mengikuti VO, motion-design editorial 2D (mockup/kartu dummy bergerak mengikuti narasi, bukan slideshow/3D), palet ink black, deep charcoal, warm canvas, vivid coral, cobalt blue, dan acid lime, headline display besar tanpa subtitle penuh & tanpa progress bar, 5 scene: hook → penjelasan inti → detail/spek/batas → syarat & risiko jujur → CTA subscribe.",
-    badge: true,
   },
   { k: "app", t: "Template dari app", d: "Pilihan template bawaan Neuraly Studio." },
   { k: "sendiri", t: "Template sendiri", d: "Jelaskan gaya visual yang kamu mau di kolom bawah." },
@@ -32,7 +37,7 @@ export default function OrderNew() {
   const [err, setErr] = useState("");
   const [f, setF] = useState<NewOrderInput>({
     topic: "",
-    template: "andalan",
+    template: "ink-azure",
     templateDesc: "",
     brandName: "",
     brandHandle: "",
