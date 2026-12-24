@@ -204,11 +204,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   if (!ready) {
     return (
-      <div className="boot">
-        <div className="spinner" />
-        <p className="mono muted" style={{ fontSize: 12, letterSpacing: ".16em", textTransform: "uppercase" }}>
-          Memuat Neuraly Studio
-        </p>
+      <div className="boot" role="status">
+        <p className="muted">Memuat…</p>
       </div>
     );
   }

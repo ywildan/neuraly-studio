@@ -59,7 +59,7 @@ export function Header() {
   const sections: [string, string][] = [
     ["how", "Cara kerja"],
     ["template", "Template"],
-    ["antrean", "Antrean live"],
+    ["antrean", "Antrean"],
     ["harga", "Harga"],
     ["faq", "FAQ"],
   ];
@@ -154,7 +154,7 @@ export function Footer() {
           <div>
             <Logo />
             <p className="muted" style={{ marginTop: 18, maxWidth: "34ch" }}>
-              Kirim topik, sistem memproses videonya sampai siap upload. Voice-over sendiri atau TTS, untuk kanal apa pun.
+              Kirim topik atau naskah, pilih template dan rasio, lalu unduh MP4-nya dari dashboard. Voice-over sendiri atau TTS server.
             </p>
           </div>
           <div>
@@ -196,13 +196,9 @@ export function Footer() {
             </ul>
           </div>
         </div>
-        <div className="mega" aria-hidden="true">
-          Neuraly
-        </div>
         <div className="foot-base">
           <span>© {new Date().getFullYear()} Neuraly Studio</span>
           <span>studio.neuraly.web.id</span>
-          <span>v2.0 · Redesign</span>
         </div>
       </div>
     </footer>

@@ -103,9 +103,11 @@ function SceneBody({ i, brand }: { i: number; brand: string }) {
             <span className="sc-pill">
               <Icon d="M8 5.5v13l11-6.5z" size={16} /> Subscribe
             </span>
-            <span className="mono" style={{ fontSize: 11, color: "var(--mute)" }}>
-              {brand}
-            </span>
+            {brand && (
+              <span className="mono" style={{ fontSize: 11, color: "var(--mute)" }}>
+                {brand}
+              </span>
+            )}
           </div>
         </>
       );
@@ -115,7 +117,7 @@ function SceneBody({ i, brand }: { i: number; brand: string }) {
 export function PhoneMock({
   active,
   onChange,
-  brand = "@namakanal",
+  brand = "",
 }: {
   active?: number;
   onChange?: (i: number) => void;
@@ -135,7 +137,7 @@ export function PhoneMock({
     <div className="phone" style={{ marginBottom: 34 }}>
       <div className="phone-screen">
         <div className="phone-notch" />
-        <span className="sc-brand">{brand}</span>
+        {brand && <span className="sc-brand">{brand}</span>}
         <div className="scene" key={i}>
           <SceneBody i={i} brand={brand} />
         </div>

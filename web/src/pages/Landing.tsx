@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import type { MouseEvent, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Link, scrollToId } from "../lib/router";
 import { MAX_ACTIVE, START_CREDITS, STATUS_CLASS, STATUS_LABEL, TTS_COST, VIDEO_COST, useStore } from "../lib/store";
 import type { Status } from "../lib/store";
-import { Counter, Cross, Go, ICONS, Icon, Reveal, Rings, Ticker, useInView } from "../components/ui";
+import { Go, ICONS, Icon, Reveal } from "../components/ui";
 import { PhoneMock, SCENES } from "../components/PhoneMock";
 
 /* ───────── hero ───────── */
@@ -11,136 +11,39 @@ function Hero() {
   const { user } = useStore();
   return (
     <section className="hero">
-      <div className="mesh" />
-      <div className="cols" />
-      <Cross style={{ left: "4%", top: 120 }} />
-      <Cross style={{ right: "4%", top: 120 }} />
-      <Cross style={{ left: "50%", bottom: 60 }} />
-      <div className="dots" style={{ left: "-60px", bottom: 40, width: 360, height: 360 }} />
-      <span className="vtext" style={{ left: 14, top: 180 }}>
-        Neuraly Studio, Edisi video pendek
-      </span>
-
       <div className="wrap hero-inner">
         <div>
-          <div className="pill" style={{ marginBottom: 34 }}>
-            <span className="live" /> Antrean dibuka · proses otomatis
-          </div>
           <h1 className="display">
-            <span className="rise">
-              <span style={{ ["--d" as string]: ".05s" }}>Ide jadi video.</span>
-            </span>
-            <span className="rise">
-              <span style={{ ["--d" as string]: ".18s" }}>
-                Kamu <em>santai.</em>
-              </span>
-            </span>
+            Ide jadi video. Kamu <em>santai.</em>
           </h1>
-          <p className="lead" style={{ marginTop: 34 }}>
-            Kirim topik atau naskah, pilih template dan rasio, pakai voice-over sendiri atau TTS server. Sistem memprosesnya sampai siap
-            upload, hasilnya muncul di dashboard-mu.
+          <p className="lead" style={{ marginTop: 28 }}>
+            Kirim topik atau naskah, pilih template dan rasio, lalu pilih suaranya: voice-over sendiri total {VIDEO_COST} kredit, atau TTS
+            server total {VIDEO_COST + TTS_COST} kredit. Video yang selesai bisa diunduh sebagai MP4 dari dashboard.
           </p>
-          <div className="hero-cta" style={{ marginTop: 40 }}>
-            <Link className="btn btn-lg btn-halo" to={user ? "/order/new" : "/login"}>
+          <div className="hero-cta" style={{ marginTop: 36 }}>
+            <Link className="btn btn-lg" to={user ? "/order/new" : "/login"}>
               <Go>{user ? "Buat order" : `Daftar & dapat ${START_CREDITS} kredit`}</Go>
             </Link>
             <button className="btn btn-lg btn-ghost btn-noico" onClick={() => scrollToId("template")}>
               Lihat template
             </button>
           </div>
-          <div className="stats">
-            <div>
-              <b>
-                <Counter to={START_CREDITS} />
-              </b>
-              <span>Kredit gratis</span>
-            </div>
-            <div>
-              <b>
-                <Counter to={60} />
-              </b>
-              <span>FPS render</span>
-            </div>
-            <div>
-              <b>
-                <Counter to={65} suffix="s" />
-              </b>
-              <span>Maks durasi</span>
-            </div>
-            <div>
-              <b>0</b>
-              <span>Edit sendiri</span>
-            </div>
-          </div>
+          <p className="spec-line">9:16 · 16:9 · 1:1 — 60 FPS — 50–65 detik — MP4</p>
         </div>
 
-        <div className="stage">
-          <Rings size={560} style={{ top: "50%", left: "50%", marginTop: -280, marginLeft: -280 }} />
-          <div className="orb" style={{ width: 70, height: 70, right: "2%", top: "6%" }} />
-          <div className="orb" style={{ width: 26, height: 26, left: "6%", bottom: "14%", animationDelay: "-3s" }} />
+        <figure className="hero-phone">
           <PhoneMock />
-          <div className="chip" style={{ left: "-2%", top: "22%" }}>
-            <span className="ci">
-              <Icon d={ICONS.layers} size={16} />
-            </span>
-            <span>
-              9:16 · 16:9 · 1:1<small>Rasio bebas</small>
-            </span>
-          </div>
-          <div className="chip" style={{ right: "-4%", bottom: "26%", animationDelay: "-2.4s" }}>
-            <span className="ci">
-              <Icon d={ICONS.bolt} size={16} />
-            </span>
-            <span>
-              60 FPS<small>Motion 2D</small>
-            </span>
-          </div>
-          <div className="spin-badge" style={{ left: "-4%", bottom: "6%" }} aria-hidden="true">
-            <svg className="t" viewBox="0 0 120 120">
-              <defs>
-                <path id="circ" d="M60,60 m-45,0 a45,45 0 1,1 90,0 a45,45 0 1,1 -90,0" />
-              </defs>
-              <text fontFamily="JetBrains Mono, monospace" fontSize="9.4" fill="#33415f" letterSpacing="2.4">
-                <textPath href="#circ">TOPIK ✦ NASKAH ✦ VIDEO ✦ TOPIK ✦ NASKAH ✦ VIDEO ✦</textPath>
-              </text>
-            </svg>
-            <div className="c">
-              <Icon d="M8 5.5v13l11-6.5z" size={16} />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <Ticker
-        items={["Topik jadi video", "Voice-over sendiri atau TTS", "Bayar pakai kredit", "Unduh MP4", "9:16 Shorts", "16:9 YouTube", "1:1 Feed", "Siap upload"]}
-      />
-    </section>
-  );
-}
-
-/* ───────── manifesto ───────── */
-function Manifesto() {
-  return (
-    <section className="manifesto">
-      <Cross style={{ right: "6%", top: 60 }} />
-      <div className="wrap">
-        <Reveal>
-          <p>
-            Kami tidak menjual aplikasi edit. Kami menjual <em>waktu luangmu</em>, satu topik masuk, satu video keluar.
-          </p>
-          <div className="by">Prinsip studio</div>
-        </Reveal>
+          <figcaption>Contoh tampilan template Ink &amp; Azure</figcaption>
+        </figure>
       </div>
     </section>
   );
 }
 
-function Head({ no, kicker, children, lead }: { no: string; kicker: string; children: ReactNode; lead?: ReactNode }) {
+function Head({ kicker, children, lead }: { kicker: string; children: ReactNode; lead?: ReactNode }) {
   return (
     <Reveal className="sec-head">
-      <div className="sec-no">
-        § <b>{no}</b> / {kicker}
-      </div>
+      <div className="sec-kicker">{kicker}</div>
       <div>
         <h2 className="h2">{children}</h2>
         {lead && <p className="lead">{lead}</p>}
@@ -149,7 +52,7 @@ function Head({ no, kicker, children, lead }: { no: string; kicker: string; chil
   );
 }
 
-/* ───────── how ───────── */
+/* ───────── cara kerja ───────── */
 function Steps() {
   const steps = [
     {
@@ -157,30 +60,33 @@ function Steps() {
       t: "Tulis order",
       p: (
         <>
-          Daftar dapat <b>{START_CREDITS} kredit</b>. Isi topik atau naskah, pilih template dan rasio. Nama kanal boleh dikosongkan.
+          Akun baru dapat <b>{START_CREDITS} kredit</b>. Isi topik atau naskah, pilih template dan rasio. Nama kanal boleh dikosongkan.
         </>
       ),
     },
     {
       ic: ICONS.mic,
       t: "Pilih suara",
-      p: <>Generate video {VIDEO_COST} kredit; upload voice-over sendiri atau tambah TTS server +{TTS_COST} kredit. Order masuk antrean, maks {MAX_ACTIVE} order aktif.</>,
+      p: (
+        <>
+          Video {VIDEO_COST} kredit. Upload voice-over sendiri, atau tambah TTS server +{TTS_COST} kredit. Maks {MAX_ACTIVE} order aktif
+          per akun.
+        </>
+      ),
     },
     {
       ic: ICONS.download,
       t: "Unduh MP4",
-      p: <>Sistem memproses videomu secara otomatis. Begitu status Selesai, tombol unduh muncul di dashboard.</>,
+      p: <>Order masuk antrean dan statusnya bisa dipantau di dashboard. Begitu Selesai, tombol unduh MP4 muncul di sana.</>,
     },
   ];
   return (
     <section className="section" id="how">
       <div className="wrap">
-        <Head no="01" kicker="Cara kerja">
-          Tiga langkah, <em>selesai.</em>
-        </Head>
+        <Head kicker="Cara kerja">Dari topik sampai MP4</Head>
         <div className="steps">
           {steps.map((s, i) => (
-            <Reveal key={s.t} delay={i * 120} className="step">
+            <Reveal key={s.t} delay={i * 80} className="step">
               <div className="no">0{i + 1}</div>
               <div className="ic">
                 <Icon d={s.ic} />
@@ -194,7 +100,6 @@ function Steps() {
     </section>
   );
 }
-
 
 /* ───────── antrean publik ───────── */
 interface PublicQueueOrder {
@@ -240,15 +145,18 @@ function PublicQueue() {
   return (
     <section className="section tight" id="antrean">
       <div className="wrap">
-        <Head no="02" kicker="Antrean live" lead="Status order tampil publik. Topik, nama pemilik, brand, catatan, dan hasil tetap privat.">
-          Lihat antreannya, <em>tanpa membuka isinya.</em>
+        <Head
+          kicker="Antrean live"
+          lead="Yang tampil di sini hanya ID order, status, posisi, rasio, dan tipe suara. Topik, nama pemilik, brand, catatan, dan hasil video tidak ditampilkan."
+        >
+          Status order yang sedang berjalan
         </Head>
         <div className="public-queue">
           <div className="queue-summary" aria-label="Ringkasan antrean">
             <div><b>{data?.counts.menunggu ?? "…"}</b><span>Menunggu</span></div>
             <div><b>{data?.counts.diproses ?? "…"}</b><span>Sedang diproses</span></div>
             <div><b>{data?.counts.selesai ?? "…"}</b><span>Selesai</span></div>
-            <div className="queue-live"><i /> Live · diperbarui tiap 10 detik</div>
+            <div className="queue-updated">Diperbarui tiap 10 detik</div>
           </div>
           {failed && !data ? (
             <p className="queue-empty">Antrean belum bisa dimuat. Coba lagi sebentar.</p>
@@ -284,23 +192,16 @@ function Template() {
   return (
     <section className="section tight" id="template">
       <div className="wrap">
-        <Head no="03" kicker="Template andalan">
-          Editorial, <em>bukan slideshow.</em>
-        </Head>
+        <Head kicker="Template andalan">Ink &amp; Azure</Head>
         <Reveal className="tpl">
-          <div className="dots" style={{ right: -40, top: -40, width: 280, height: 280 }} />
           <div style={{ position: "relative" }}>
             <div className="tags">
-              <span className="tag solid">Andalan</span>
-              <span className="tag">Halaman utama</span>
-              <span className="tag">2D motion</span>
+              <span className="tag solid">Template andalan</span>
+              <span className="tag">Motion 2D</span>
             </div>
-            <h3 className="h2" style={{ fontSize: "clamp(2.2rem,4.4vw,3.6rem)" }}>
-              Ink &amp; <em>Azure</em>
-            </h3>
             <p className="lead" style={{ marginTop: 16 }}>
-              Template editorial sesuai gaya halaman utama ini. Kartu putih bersih bergerak mengikuti narasi, bukan slideshow atau 3D. Headline
-              serif display besar aksen italic biru, tanpa subtitle penuh dan tanpa progress bar.
+              Gaya halaman utama ini: ink navy, putih, dan gradasi biru. Kartu putih bergerak mengikuti narasi, headline serif besar jadi
+              fokus tiap scene, dan tidak ada subtitle penuh atau progress bar di video.
             </p>
             <ul className="specs">
               <li>
@@ -330,144 +231,57 @@ function Template() {
               ))}
             </ul>
           </div>
-          <div style={{ position: "relative", display: "grid", placeItems: "center" }}>
-            <Rings size={440} style={{ opacity: 0.9 }} />
-            <PhoneMock active={i} onChange={setI} brand="@infoseduh" />
-          </div>
+          <figure className="tpl-phone">
+            <PhoneMock active={i} onChange={setI} />
+            <figcaption>Contoh tampilan template Ink &amp; Azure. Klik daftar scene untuk melihat urutannya.</figcaption>
+          </figure>
         </Reveal>
       </div>
     </section>
   );
 }
 
-/* ───────── bento ───────── */
-function Typing() {
-  const words = ["@namakanal", "Fakta Menarik", "@faktamenarik", "tanpa brand"];
-  const [w, setW] = useState(0);
-  const [n, setN] = useState(0);
-  useEffect(() => {
-    const full = words[w];
-    const t = setTimeout(
-      () => {
-        if (n < full.length) setN(n + 1);
-        else
-          setTimeout(() => {
-            setN(0);
-            setW((w + 1) % words.length);
-          }, 1300);
-      },
-      n < full.length ? 90 : 0,
-    );
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [n, w]);
-  return <div className="typing">{words[w].slice(0, n)}</div>;
-}
-
-function Tile({ cls, delay = 0, children }: { cls: string; delay?: number; children: ReactNode }) {
-  const move = (e: MouseEvent<HTMLElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    e.currentTarget.style.setProperty("--mx", `${e.clientX - r.left}px`);
-    e.currentTarget.style.setProperty("--my", `${e.clientY - r.top}px`);
-  };
-  const [ref, seen] = useInView<HTMLElement>();
-  return (
-    <article
-      ref={ref}
-      className={`tile rv ${seen ? "in" : ""} ${cls}`}
-      style={{ ["--rd" as string]: `${delay}ms` }}
-      onMouseMove={move}
-    >
-      {children}
-    </article>
-  );
-}
-
-function Bento() {
-  const [r, setR] = useState(0);
-  useEffect(() => {
-    const t = setInterval(() => setR((x) => (x + 1) % 3), 1800);
-    return () => clearInterval(t);
-  }, []);
-  const ratios = [
-    { l: "9:16", w: 62, h: 108 },
-    { l: "16:9", w: 140, h: 78 },
-    { l: "1:1", w: 92, h: 92 },
+/* ───────── fitur ───────── */
+function Features() {
+  const items: [string, ReactNode][] = [
+    ["Tiga rasio", "9:16 untuk Shorts, Reels, dan TikTok; 16:9 untuk YouTube; 1:1 untuk feed. Rasio dipilih saat order."],
+    [
+      "Dua pilihan suara",
+      <>
+        Upload voice-over sendiri, total {VIDEO_COST} kredit. Atau naskah dibacakan TTS server, total {VIDEO_COST + TTS_COST} kredit.
+      </>,
+    ],
+    ["Posisi antrean terlihat", "Status Menunggu, Sedang diproses, dan Selesai tampil di dashboard beserta posisi antrean ordermu."],
+    ["Unduh MP4 dari dashboard", "Hasil akhir berupa file MP4 60 FPS, durasi 50–65 detik mengikuti voice-over."],
+    ["Branding opsional", "Isi nama kanal dan handle bila mau tampil di video. Dikosongkan, pojok layar bersih dan tidak ada nama kanal apa pun."],
   ];
   return (
     <section className="section tight">
       <div className="wrap">
-        <Head no="04" kicker="Kenapa Neuraly">
-          Dibuat untuk <em>kreator sibuk.</em>
-        </Head>
-        <div className="bento">
-          <Tile cls="a">
-            <div style={{ position: "relative", zIndex: 1 }}>
-              <h3 className="h3">Rasio apa pun</h3>
-              <p>Shorts, Reels, TikTok, YouTube, atau feed, pilih sekali, hasil langsung pas.</p>
+        <Head kicker="Fitur">Yang didapat tiap order</Head>
+        <dl className="feature-list">
+          {items.map(([t, d]) => (
+            <div key={t}>
+              <dt>{t}</dt>
+              <dd>{d}</dd>
             </div>
-            <div className="ratio-row">
-              {ratios.map((x, k) => (
-                <div key={x.l} className={k === r ? "on" : ""} style={{ width: x.w, height: x.h }}>
-                  {x.l}
-                </div>
-              ))}
-            </div>
-          </Tile>
-          <Tile cls="b" delay={100}>
-            <div>
-              <h3 className="h3">VO sendiri / TTS</h3>
-              <p>Upload audio-mu atau minta TTS dari naskah.</p>
-            </div>
-            <div className="wave">
-              {Array.from({ length: 24 }).map((_, k) => (
-                <span key={k} style={{ ["--i" as string]: k }} />
-              ))}
-            </div>
-          </Tile>
-          <Tile cls="c">
-            <div>
-              <h3 className="h3">Antrean transparan</h3>
-              <p>Posisi order tampil di dashboard.</p>
-            </div>
-            <div className="q-list">
-              <div>
-                <span>NS-1001</span>
-                <span className="badge processing">sedang diproses</span>
-              </div>
-              <div>
-                <span>NS-1002</span>
-                <span className="badge queue">menunggu · posisi 1</span>
-              </div>
-            </div>
-          </Tile>
-          <Tile cls="d" delay={100}>
-            <div>
-              <h3 className="h3">Hasil siap upload</h3>
-              <p>Unduh langsung dari dashboard.</p>
-            </div>
-            <div className="bigtype">MP4</div>
-          </Tile>
-          <Tile cls="e" delay={200}>
-            <div>
-              <h3 className="h3">Branding fleksibel</h3>
-              <p>Nama kanal dan handle opsional. Kosong = pojok bersih.</p>
-            </div>
-            <Typing />
-          </Tile>
-        </div>
+          ))}
+        </dl>
       </div>
     </section>
   );
 }
 
-/* ───────── pricing ───────── */
+/* ───────── harga ───────── */
 function Pricing() {
   return (
     <section className="section tight" id="harga">
       <div className="wrap">
-        <Head no="05" kicker="Harga kredit" lead="Tanpa langganan, tanpa kartu kredit. Setiap video memakai kredit, TTS menambah sedikit.">
-          Bayar pakai <em>kredit.</em>
+        <Head
+          kicker="Harga kredit"
+          lead={`Harga dihitung per video. Akun baru dapat ${START_CREDITS} kredit, cukup untuk ${START_CREDITS / VIDEO_COST} video VO sendiri atau ${START_CREDITS / (VIDEO_COST + TTS_COST)} video TTS server.`}
+        >
+          Harga per video
         </Head>
         <Reveal className="prices">
           <div className="price">
@@ -475,23 +289,26 @@ function Pricing() {
             <div className="amt">
               {VIDEO_COST}<small>kredit</small>
             </div>
-            <p className="muted">Generate video dengan file audio voice-over milikmu.</p>
+            <p className="muted">Kamu upload file audio voice-over sendiri.</p>
             <ul>
-              <li>Semua template</li>
-              <li>Semua rasio</li>
+              <li>Perlu file audio yang siap pakai</li>
+              <li>Durasi video mengikuti voice-over</li>
+              <li>Maks {MAX_ACTIVE} order aktif</li>
             </ul>
           </div>
           <div className="price best">
-            <span className="flag">Populer</span>
             <h3 className="h3">Order + TTS server</h3>
             <div className="amt">
               {VIDEO_COST + TTS_COST}
               <small>kredit</small>
             </div>
-            <p className="muted">Video {VIDEO_COST} kredit + TTS {TTS_COST} kredit. Voice-over dibuatkan dari naskahmu. Gagal = kredit kembali penuh.</p>
+            <p className="muted">
+              Video {VIDEO_COST} kredit + TTS {TTS_COST} kredit. Naskahmu dibacakan jadi voice-over.
+            </p>
             <ul>
-              <li>Tanpa rekam suara</li>
-              <li>Refund otomatis bila gagal</li>
+              <li>Tidak perlu rekam suara sendiri</li>
+              <li>Cocok bila naskah sudah final</li>
+              <li>Maks {MAX_ACTIVE} order aktif</li>
             </ul>
           </div>
           <div className="price">
@@ -500,13 +317,17 @@ function Pricing() {
               {START_CREDITS}
               <small>kredit</small>
             </div>
-            <p className="muted">Gratis untuk akun baru.</p>
+            <p className="muted">Masuk untuk akun baru setelah daftar.</p>
             <ul>
-              <li>Tanpa kartu kredit</li>
-              <li>Maks {MAX_ACTIVE} order aktif</li>
+              <li>Cukup {START_CREDITS / VIDEO_COST} video VO sendiri</li>
+              <li>Atau {START_CREDITS / (VIDEO_COST + TTS_COST)} video TTS server</li>
+              <li>Dipakai per order, bukan langganan</li>
             </ul>
           </div>
         </Reveal>
+        <p className="muted" style={{ marginTop: 20 }}>
+          Bila order gagal, kredit yang terpotong dikembalikan penuh.
+        </p>
       </div>
     </section>
   );
@@ -514,48 +335,47 @@ function Pricing() {
 
 /* ───────── faq ───────── */
 const FAQ = [
-  ["Apakah videonya dibuat otomatis oleh AI?", "Ya. Order masuk antrean lalu diproses sistem sampai jadi MP4. Status dan hasil tampil otomatis di dashboard-mu begitu selesai."],
-  ["Bagaimana kalau saya tidak punya nama kanal?", "Kosongkan kolom brand. Video akan dibuat tanpa nama kanal apa pun, pojok layar bersih dan CTA subscribe generik."],
-  ["Berapa lama pengerjaan?", "Tergantung antrean. Posisi antreanmu terlihat di dashboard, dan status berubah otomatis dari Menunggu → Sedang diproses → Selesai."],
-  ["Kalau order gagal, kreditku bagaimana?", "Seluruh kredit yang terpotong dikembalikan penuh: 2 kredit untuk VO sendiri, 5 kredit untuk TTS server."],
-  ["Bisa pakai template sendiri?", "Bisa. Pilih “Template sendiri” dan jelaskan gaya visualmu, warna, tempo potongan, tipe tulisan, di kolom deskripsi."],
+  [
+    "Videoku dibuat dari apa saja?",
+    "Dari topik atau naskah yang kamu kirim, template dan rasio yang kamu pilih, dan suara yang kamu tentukan: file voice-over sendiri atau TTS server. Hasilnya MP4 yang bisa diunduh dari dashboard.",
+  ],
+  [
+    "Bagaimana kalau saya tidak punya nama kanal?",
+    "Kosongkan kolom brand saat order. Video dibuat tanpa nama kanal apa pun dan pojok layar bersih.",
+  ],
+  [
+    "Berapa lama pengerjaan?",
+    "Tergantung antrean yang sedang berjalan, jadi kami tidak menjanjikan jam tertentu. Posisi antrean dan status ordermu terlihat di dashboard: Menunggu, Sedang diproses, lalu Selesai.",
+  ],
+  [
+    "Kalau order gagal, kreditku bagaimana?",
+    `Seluruh kredit yang terpotong dikembalikan penuh: ${VIDEO_COST} kredit untuk VO sendiri, ${VIDEO_COST + TTS_COST} kredit untuk TTS server.`,
+  ],
+  [
+    "Bisa pakai template sendiri?",
+    "Bisa. Pilih “Template sendiri” saat order dan jelaskan gaya visualmu di kolom deskripsi: warna, tempo potongan, dan tipe tulisan yang kamu mau.",
+  ],
 ];
 function Faq() {
   const [open, setOpen] = useState<number | null>(0);
   return (
     <section className="section tight" id="faq">
       <div className="wrap">
-        <Reveal className="sec-head">
-          <div className="sec-no">
-            § <b>05</b> / FAQ
-          </div>
-          <div />
-        </Reveal>
-        <div className="faq-grid" style={{ marginTop: -24 }}>
-          <Reveal>
-            <h2 className="h2">
-              Masih <em>ragu?</em>
-            </h2>
-            <p className="lead" style={{ marginTop: 20 }}>
-              Jawaban singkat untuk pertanyaan yang paling sering muncul.
-            </p>
-          </Reveal>
-          <div>
-            {FAQ.map(([q, a], i) => (
-              <Reveal key={q} delay={i * 60} className={`faq-item ${open === i ? "open" : ""}`}>
-                <button onClick={() => setOpen(open === i ? null : i)} aria-expanded={open === i}>
-                  <span className="q-n">0{i + 1}</span>
-                  <span>{q}</span>
-                  <span className="pm" />
-                </button>
-                <div className="faq-body">
-                  <div>
-                    <p>{a}</p>
-                  </div>
+        <Head kicker="FAQ">Pertanyaan umum</Head>
+        <div className="faq-list">
+          {FAQ.map(([q, a], i) => (
+            <Reveal key={q} delay={i * 40} className={`faq-item ${open === i ? "open" : ""}`}>
+              <button onClick={() => setOpen(open === i ? null : i)} aria-expanded={open === i}>
+                <span>{q}</span>
+                <span className="pm" />
+              </button>
+              <div className="faq-body">
+                <div>
+                  <p>{a}</p>
                 </div>
-              </Reveal>
-            ))}
-          </div>
+              </div>
+            </Reveal>
+          ))}
         </div>
       </div>
     </section>
@@ -566,24 +386,19 @@ function Faq() {
 function Cta() {
   const { user } = useStore();
   return (
-    <section className="section tight" style={{ paddingBottom: 120 }}>
+    <section className="section tight" style={{ paddingBottom: 96 }}>
       <div className="wrap">
         <Reveal className="cta">
-          <span className="cta-ring" style={{ width: 520, height: 520, right: -140, top: -160 }} />
-          <span className="cta-ring" style={{ width: 340, height: 340, right: -50, top: -70 }} />
-          <span className="cta-ring" style={{ width: 160, height: 160, left: -50, bottom: -60 }} />
           <div style={{ position: "relative" }}>
-            <div className="eyebrow" style={{ color: "#fff", opacity: 0.85 }}>
-              Gratis {START_CREDITS} kredit
-            </div>
-            <h2 className="h2" style={{ maxWidth: "15ch", marginTop: 22, fontSize: "clamp(2.8rem,6.4vw,5.8rem)" }}>
-              Video pertamamu, <em>hari ini.</em>
+            <h2 className="h2" style={{ maxWidth: "18ch", fontSize: "clamp(2.2rem,4.6vw,3.6rem)" }}>
+              Coba order pertamamu
             </h2>
-            <p style={{ margin: "24px 0 38px", maxWidth: "40ch", fontSize: 18, opacity: 0.9 }}>
-              Tidak perlu aplikasi edit. Tulis topiknya, sistem yang mengurus sisanya.
+            <p style={{ margin: "18px 0 30px", maxWidth: "46ch", fontSize: 17, opacity: 0.92 }}>
+              Akun baru dapat {START_CREDITS} kredit. Satu video {VIDEO_COST} kredit dengan voice-over sendiri, atau {VIDEO_COST + TTS_COST}{" "}
+              kredit dengan TTS server.
             </p>
-            <Link className="btn btn-lg btn-white btn-halo" to={user ? "/order/new" : "/login"}>
-              <Go>{user ? "Buat order" : "Mulai sekarang"}</Go>
+            <Link className="btn btn-lg btn-white" to={user ? "/order/new" : "/login"}>
+              <Go>{user ? "Buat order" : "Daftar dan mulai"}</Go>
             </Link>
           </div>
         </Reveal>
@@ -596,11 +411,10 @@ export default function Landing() {
   return (
     <>
       <Hero />
-      <Manifesto />
       <Steps />
       <PublicQueue />
       <Template />
-      <Bento />
+      <Features />
       <Pricing />
       <Faq />
       <Cta />
