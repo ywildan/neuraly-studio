@@ -533,6 +533,12 @@ const server = http.createServer(async (req, res) => {
       }
       return apiError(res, 405, 'Metode tidak didukung.');
     }
+    // Rute SPA memakai hash; URL bersih (mis. /login, redirect OAuth ke /dashboard)
+    // diarahkan ke bentuk hash-nya, query dipertahankan sebelum hash.
+    if (req.method === 'GET' && (/^\/(login|register|dashboard|order\/new|admin)$/.test(p) || /^\/(order|admin\/order)\/NS-\d+$/.test(p))) {
+      res.writeHead(302, { Location: '/' + url.search + '#' + p });
+      return res.end();
+    }
     // SPA React (hasil build singlefile) untuk semua GET halaman
     if (req.method === 'GET' && !p.startsWith('/api/') && !/^\/orders\/NS-\d+\/download$/.test(p) && !/^\/admin\/vo\/NS-\d+$/.test(p)) {
       const appFile = path.join(__dirname, 'public', 'app.html');
