@@ -246,7 +246,7 @@ function PublicQueue() {
         <div className="public-queue">
           <div className="queue-summary" aria-label="Ringkasan antrean">
             <div><b>{data?.counts.menunggu ?? "…"}</b><span>Menunggu</span></div>
-            <div><b>{data?.counts.diproses ?? "…"}</b><span>Diproses</span></div>
+            <div><b>{data?.counts.diproses ?? "…"}</b><span>Sedang diproses</span></div>
             <div><b>{data?.counts.selesai ?? "…"}</b><span>Selesai</span></div>
             <div className="queue-live"><i /> Live · diperbarui tiap 10 detik</div>
           </div>
@@ -433,11 +433,11 @@ function Bento() {
             <div className="q-list">
               <div>
                 <span>NS-1001</span>
-                <span className="badge processing">proses</span>
+                <span className="badge processing">sedang diproses</span>
               </div>
               <div>
                 <span>NS-1002</span>
-                <span className="badge queue">antre 1</span>
+                <span className="badge queue">menunggu · posisi 1</span>
               </div>
             </div>
           </Tile>
@@ -516,7 +516,7 @@ function Pricing() {
 const FAQ = [
   ["Apakah videonya dibuat otomatis oleh AI?", "Ya. Order masuk antrean lalu diproses sistem sampai jadi MP4. Status dan hasil tampil otomatis di dashboard-mu begitu selesai."],
   ["Bagaimana kalau saya tidak punya nama kanal?", "Kosongkan kolom brand. Video akan dibuat tanpa nama kanal apa pun, pojok layar bersih dan CTA subscribe generik."],
-  ["Berapa lama pengerjaan?", "Tergantung antrean. Posisi antreanmu terlihat di dashboard, dan status berubah otomatis dari Menunggu → Diproses → Selesai."],
+  ["Berapa lama pengerjaan?", "Tergantung antrean. Posisi antreanmu terlihat di dashboard, dan status berubah otomatis dari Menunggu → Sedang diproses → Selesai."],
   ["Kalau order gagal, kreditku bagaimana?", "Seluruh kredit yang terpotong dikembalikan penuh: 2 kredit untuk VO sendiri, 5 kredit untuk TTS server."],
   ["Bisa pakai template sendiri?", "Bisa. Pilih “Template sendiri” dan jelaskan gaya visualmu, warna, tempo potongan, tipe tulisan, di kolom deskripsi."],
 ];
