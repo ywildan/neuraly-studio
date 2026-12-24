@@ -2328,6 +2328,121 @@ button {
   color: var(--ink-2);
 }
 
+
+/* order wizard: satu kartu, step per step */
+.wizard {
+  display: grid;
+  justify-items: center;
+}
+.wizard-card {
+  width: min(760px, 100%);
+  padding: clamp(24px, 5vw, 44px);
+  border-radius: 28px;
+  background: linear-gradient(180deg, #fff, var(--paper));
+  box-shadow: inset 0 0 0 1px var(--line-2), var(--shadow-md);
+}
+.wizard-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+}
+.wizard-count {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--mute);
+}
+.wizard-progress {
+  height: 6px;
+  margin: 14px 0 34px;
+  border-radius: 99px;
+  background: var(--blue-100);
+  overflow: hidden;
+}
+.wizard-progress i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--grad);
+  transition: width 0.5s var(--ease);
+}
+.wizard-body {
+  animation: card-in 0.45s var(--ease);
+}
+.wizard-body .block-h {
+  margin-bottom: 22px;
+}
+.wizard-nav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  margin-top: 34px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+}
+.invoice-rows {
+  margin-top: 18px;
+  border-radius: 18px;
+  background: #fff;
+  box-shadow: inset 0 0 0 1px var(--line);
+  overflow: hidden;
+}
+.invoice-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 20px;
+  width: 100%;
+  padding: 15px 18px;
+  text-align: left;
+  font: inherit;
+  border-bottom: 1px dashed var(--line-2);
+  transition: background 0.25s;
+}
+.invoice-row:last-child {
+  border-bottom: 0;
+}
+.invoice-row:hover {
+  background: var(--blue-50);
+}
+.invoice-row span {
+  flex: none;
+  color: var(--mute);
+  font-size: 14px;
+}
+.invoice-row b {
+  font-weight: 600;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.invoice-cost {
+  margin-top: 22px;
+}
+@media (max-width: 720px) {
+  .wizard-card {
+    padding: 24px 20px 28px;
+    border-radius: 22px;
+  }
+  .wizard .grid2 {
+    grid-template-columns: 1fr;
+  }
+  .wizard .ratios {
+    gap: 8px;
+  }
+  .invoice-row {
+    flex-direction: column;
+    gap: 3px;
+  }
+  .invoice-row b {
+    text-align: left;
+  }
+  .wizard-nav .btn {
+    flex: 1;
+    justify-content: center;
+  }
+}
+
 /* auth */
 .auth {
   display: grid;

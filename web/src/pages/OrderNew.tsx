@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { navigate } from "../lib/router";
-import { MAX_ACTIVE, TTS_COST, VIDEO_COST, useStore } from "../lib/store";
+import { MAX_ACTIVE, TEMPLATE_LABEL, TTS_COST, VIDEO_COST, useStore } from "../lib/store";
 import type { NewOrderInput, TemplateKey, VoType } from "../lib/store";
 import { useToast } from "../lib/toast";
 import { Go, ICONS, Icon } from "../components/ui";
@@ -11,13 +11,13 @@ const TEMPLATES: { k: TemplateKey; t: string; d: string; badge?: boolean }[] = [
   {
     k: "ink-azure",
     t: "Ink & Azure",
-    d: "Template editorial sesuai gaya halaman utama Neuraly Studio, nama kanal di video mengikuti kolom branding di bawah. Shorts 9:16 1080×1920 60FPS, 50 sampai 65 detik mengikuti VO, motion-design editorial 2D dengan kartu putih bersih bergerak mengikuti narasi (bukan slideshow/3D), palet ink navy, putih, dan gradasi biru, headline serif display besar aksen italic biru tanpa subtitle penuh & tanpa progress bar, 5 scene: hook → penjelasan inti → detail/spek/batas → syarat & risiko jujur → CTA subscribe.",
+    d: "Gaya halaman utama: ink navy, putih, dan gradasi biru dengan headline serif besar. Kartu putih bersih bergerak mengikuti narasi.",
     badge: true,
   },
   {
     k: "andalan",
     t: "Creative Suite Reimagined: Bold Creative Editorial",
-    d: "Template editorial universal untuk kanal apa pun, nama kanal di video mengikuti kolom branding di bawah. Shorts 9:16 1080×1920 60FPS, 50 sampai 65 detik mengikuti VO, motion-design editorial 2D (mockup/kartu dummy bergerak mengikuti narasi, bukan slideshow/3D), palet ink black, deep charcoal, warm canvas, vivid coral, cobalt blue, dan acid lime, headline display besar tanpa subtitle penuh & tanpa progress bar, 5 scene: hook → penjelasan inti → detail/spek/batas → syarat & risiko jujur → CTA subscribe.",
+    d: "Editorial berani dengan palet ink, warm canvas, coral, cobalt, dan acid lime. Mockup dan kartu dummy bergerak mengikuti narasi.",
   },
   { k: "app", t: "Template dari app", d: "Pilihan template bawaan Neuraly Studio." },
   { k: "sendiri", t: "Template sendiri", d: "Jelaskan gaya visual yang kamu mau di kolom bawah." },
@@ -29,12 +29,16 @@ const RATIOS: { k: NewOrderInput["ratio"]; l: string; w: number }[] = [
   { k: "1:1", l: "Persegi · Feed", w: 54 },
 ];
 
+const STEPS = ["Topik / naskah", "Rasio", "Template", "Branding", "Voice-over", "Catatan", "Invoice"];
+
 export default function OrderNew() {
   const { user, createOrder, activeCount } = useStore();
   const toast = useToast();
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [step, setStep] = useState(0);
+  const [returnToInvoice, setReturnToInvoice] = useState(false);
   const [f, setF] = useState<NewOrderInput>({
     topic: "",
     template: "ink-azure",
@@ -57,9 +61,64 @@ export default function OrderNew() {
   const after = user.credits - cost;
   const active = activeCount(user.username);
 
+  const stepError = (s: number): string => {
+    if (s === 0 && !f.topic.trim()) return "Isi topik atau naskah dulu ya.";
+    if (s === 2 && f.template === "sendiri" && !f.templateDesc.trim()) return "Deskripsi template sendiri wajib diisi.";
+    if (s === 4 && f.voType === "upload" && !f.voFile) return "Pilih file voice-over dulu, atau ganti ke TTS server.";
+    return "";
+  };
+
+  const goNext = () => {
+    const problem = stepError(step);
+    if (problem) {
+      setErr(problem);
+      return;
+    }
+    setErr("");
+    if (returnToInvoice) {
+      setReturnToInvoice(false);
+      setStep(6);
+    } else {
+      setStep((s) => Math.min(s + 1, 6));
+    }
+  };
+
+  const goBack = () => {
+    setErr("");
+    if (returnToInvoice) {
+      setReturnToInvoice(false);
+      setStep(6);
+    } else {
+      setStep((s) => Math.max(s - 1, 0));
+    }
+  };
+
+  const editStep = (s: number) => {
+    setErr("");
+    setReturnToInvoice(true);
+    setStep(s);
+  };
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
+    if (step !== 6) {
+      goNext();
+      return;
+    }
+    for (let s = 0; s < 6; s++) {
+      const problem = stepError(s);
+      if (problem) {
+        setErr(problem);
+        setReturnToInvoice(true);
+        setStep(s);
+        return;
+      }
+    }
+    if (after < 0) {
+      setErr("Saldo kredit tidak cukup untuk order ini.");
+      return;
+    }
     setErr("");
     setBusy(true);
     const r = await createOrder(f);
@@ -73,6 +132,9 @@ export default function OrderNew() {
     navigate(`/order/${r.id}`);
   };
 
+  const topicSummary = f.topic.trim().length > 90 ? `${f.topic.trim().slice(0, 90)}…` : f.topic.trim();
+  const brandSummary = [f.brandName.trim(), f.brandHandle.trim()].filter(Boolean).join(" · ") || "Tanpa brand";
+
   return (
     <Page>
       <div className="page-head">
@@ -84,230 +146,310 @@ export default function OrderNew() {
         </div>
       </div>
 
-      <form className="form-layout" onSubmit={submit}>
-        <div>
-          {/* 1 */}
-          <section className="block">
-            <h3 className="block-h">
-              <span className="n">01</span>Isi video
-            </h3>
-            <div className="field">
-              <label className="label" htmlFor="topic">
-                Topik / naskah <small>{f.topic.length}/4000</small>
-              </label>
-              <textarea
-                id="topic"
-                className="textarea"
-                maxLength={4000}
-                value={f.topic}
-                onChange={(e) => set("topic", e.target.value)}
-                placeholder="Contoh: Fakta unik tentang kopi, gaya santai, 45 detik…"
-                style={{ minHeight: 160 }}
-              />
-            </div>
-            <div className="field">
-              <div className="label">Rasio</div>
-              <div className="ratios">
-                {RATIOS.map((r) => (
-                  <button type="button" key={r.k} className={f.ratio === r.k ? "on" : ""} onClick={() => set("ratio", r.k)}>
-                    <i style={{ width: r.w }} />
-                    {r.k}
-                    <small>{r.l}</small>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </section>
+      <form className="wizard" onSubmit={submit}>
+        <div className="wizard-card">
+          <div className="wizard-top">
+            <span className="eyebrow">
+              Step {step + 1}/7 · {STEPS[step]}
+            </span>
+            <span className="wizard-count">{Math.round(((step + 1) / 7) * 100)}%</span>
+          </div>
+          <div className="wizard-progress" aria-hidden="true">
+            <i style={{ width: `${((step + 1) / 7) * 100}%` }} />
+          </div>
 
-          {/* 2 */}
-          <section className="block">
-            <h3 className="block-h">
-              <span className="n">02</span>Template &amp; branding
-            </h3>
-            <div className="field">
-              <div className="label">Template</div>
-              {TEMPLATES.map((t) => (
-                <label key={t.k} className={`choice ${f.template === t.k ? "on" : ""}`}>
-                  <input type="radio" name="template" checked={f.template === t.k} onChange={() => set("template", t.k)} />
-                  <span className="radio" />
-                  <span>
-                    <b>{t.t}</b>
-                    {t.badge && <span className="mini-badge">andalan</span>}
-                    <span className="d">{t.d}</span>
-                  </span>
-                </label>
-              ))}
-            </div>
-            {f.template === "sendiri" && (
-              <div className="field">
-                <label className="label" htmlFor="td">
-                  Deskripsi template sendiri
-                </label>
-                <textarea
-                  id="td"
-                  className="textarea"
-                  maxLength={2000}
-                  value={f.templateDesc}
-                  onChange={(e) => set("templateDesc", e.target.value)}
-                  placeholder="Contoh: latar gelap, teks besar kuning, potongan cepat tiap 2 detik…"
-                />
-              </div>
-            )}
-            <div className="grid2 field">
-              <div>
-                <label className="label" htmlFor="bn">
-                  Nama kanal / brand <small>opsional</small>
-                </label>
-                <input
-                  id="bn"
-                  className="input"
-                  maxLength={80}
-                  value={f.brandName}
-                  onChange={(e) => set("brandName", e.target.value)}
-                  placeholder="Contoh: Fakta Menarik"
-                />
-              </div>
-              <div>
-                <label className="label" htmlFor="bh">
-                  Handle YouTube <small>opsional</small>
-                </label>
-                <input
-                  id="bh"
-                  className="input"
-                  maxLength={40}
-                  value={f.brandHandle}
-                  onChange={(e) => set("brandHandle", e.target.value)}
-                  placeholder="@faktamenarik"
-                />
-              </div>
-            </div>
-            <p className="hint">Kosongkan brand bila video tanpa nama kanal, pojok layar akan bersih.</p>
-          </section>
-
-          {/* 3 */}
-          <section className="block" style={{ borderBottom: 0 }}>
-            <h3 className="block-h">
-              <span className="n">03</span>Voice-over
-            </h3>
-            {(
-              [
-                ["upload", `VO sendiri (total ${VIDEO_COST} kredit)`, "Upload file audio di bawah."],
-                ["tts", `TTS server (total ${VIDEO_COST + TTS_COST} kredit)`, "Voice-over dibuat otomatis dari naskahmu."],
-              ] as [VoType, string, string][]
-            ).map(([k, t, d]) => (
-              <label key={k} className={`choice ${f.voType === k ? "on" : ""}`}>
-                <input type="radio" name="vo" checked={f.voType === k} onChange={() => set("voType", k)} />
-                <span className="radio" />
-                <span>
-                  <b>{t}</b>
-                  <span className="d">{d}</span>
-                </span>
-              </label>
-            ))}
-            {f.voType === "upload" && (
-              <div className="field">
-                <div className="label">
-                  File VO <small>mp3 / wav / m4a / ogg · maks 50 MB</small>
-                </div>
-                <div
-                  className={`drop ${f.voFileName ? "has" : ""}`}
-                  onClick={() => fileRef.current?.click()}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && fileRef.current?.click()}
-                >
-                  <span className="ico">
-                    <Icon d={f.voFileName ? ICONS.headphones : ICONS.upload} />
-                  </span>
-                  <div>
-                    <b>{f.voFileName || "Pilih file audio"}</b>
-                    <div className="hint" style={{ margin: 0 }}>
-                      {f.voFileName ? "Klik untuk ganti file" : "Klik untuk memilih dari perangkatmu"}
-                    </div>
-                  </div>
-                  <input
-                    ref={fileRef}
-                    type="file"
-                    accept="audio/*,.mp3,.wav,.m4a,.ogg"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) {
-                        if (file.size > 50 * 1024 * 1024) {
-                          toast("File terlalu besar (maks 50 MB).", "error");
-                          return;
-                        }
-                        setF((prev) => ({ ...prev, voFileName: file.name, voFile: file }));
-                      }
-                    }}
+          <div className="wizard-body" key={step}>
+            {step === 0 && (
+              <section>
+                <h3 className="block-h">
+                  <span className="n">01</span>Topik / naskah
+                </h3>
+                <div className="field">
+                  <label className="label" htmlFor="topic">
+                    Topik / naskah <small>{f.topic.length}/4000</small>
+                  </label>
+                  <textarea
+                    id="topic"
+                    className="textarea"
+                    maxLength={4000}
+                    value={f.topic}
+                    onChange={(e) => set("topic", e.target.value)}
+                    placeholder="Contoh: Fakta unik tentang kopi, gaya santai, 45 detik…"
+                    style={{ minHeight: 180 }}
+                    autoFocus
                   />
                 </div>
-              </div>
+              </section>
             )}
-            <div className="field">
-              <label className="label" htmlFor="notes">
-                Catatan tambahan <small>opsional</small>
-              </label>
-              <textarea
-                id="notes"
-                className="textarea"
-                maxLength={1000}
-                style={{ minHeight: 90 }}
-                value={f.notes}
-                onChange={(e) => set("notes", e.target.value)}
-              />
-            </div>
-          </section>
-        </div>
 
-        <aside className="sticky">
-          <div className="receipt">
-            <span className="eyebrow">Ringkasan</span>
-            <h3 className="h3" style={{ margin: "12px 0 14px" }}>
-              Struk order
-            </h3>
-            <div className="sum-row">
-              <span>Saldo sekarang</span>
-              <b>{user.credits} kredit</b>
-            </div>
-            <div className="sum-row">
-              <span>Rasio</span>
-              <b>{f.ratio}</b>
-            </div>
-            <div className="sum-row">
-              <span>Voice-over</span>
-              <b>{f.voType === "tts" ? "TTS server" : "VO sendiri"}</b>
-            </div>
-            <div className="sum-row">
-              <span>Generate video</span>
-              <b>{VIDEO_COST} kredit</b>
-            </div>
-            {f.voType === "tts" && (
-              <div className="sum-row">
-                <span>TTS server</span>
-                <b>+{TTS_COST} kredit</b>
-              </div>
+            {step === 1 && (
+              <section>
+                <h3 className="block-h">
+                  <span className="n">02</span>Pilih rasio
+                </h3>
+                <div className="field">
+                  <div className="ratios">
+                    {RATIOS.map((r) => (
+                      <button type="button" key={r.k} className={f.ratio === r.k ? "on" : ""} onClick={() => set("ratio", r.k)}>
+                        <i style={{ width: r.w }} />
+                        {r.k}
+                        <small>{r.l}</small>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </section>
             )}
-            <div className="sum-row">
-              <span>Biaya order</span>
-              <b>{cost} kredit</b>
-            </div>
-            <div className="sum-row total">
-              <span>Sisa saldo</span>
-              <span style={{ color: after < 0 ? "var(--mute)" : undefined, textDecoration: after < 0 ? "line-through" : undefined }}>{after}</span>
-            </div>
-            <div className="note">
-              <Icon d={ICONS.clock} size={18} />
-              <span>
-                Order aktif: {active}/{MAX_ACTIVE}. Diproses otomatis sesuai urutan antrean.
-              </span>
-            </div>
-            {after < 0 && <p className="err">Saldo kredit tidak cukup untuk order ini.</p>}
-            {err && <p className="err">{err}</p>}
-            <button className="btn btn-lg btn-block btn-halo" type="submit" disabled={after < 0 || busy} style={{ marginTop: 18 }}>
-              <Go>{busy ? "Mengirim…" : "Submit ke antrean"}</Go>
-            </button>
+
+            {step === 2 && (
+              <section>
+                <h3 className="block-h">
+                  <span className="n">03</span>Pilih template
+                </h3>
+                <div className="field">
+                  {TEMPLATES.map((t) => (
+                    <label key={t.k} className={`choice ${f.template === t.k ? "on" : ""}`}>
+                      <input type="radio" name="template" checked={f.template === t.k} onChange={() => set("template", t.k)} />
+                      <span className="radio" />
+                      <span>
+                        <b>{t.t}</b>
+                        {t.badge && <span className="mini-badge">andalan</span>}
+                        <span className="d">{t.d}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                {f.template === "sendiri" && (
+                  <div className="field">
+                    <label className="label" htmlFor="td">
+                      Deskripsi template sendiri
+                    </label>
+                    <textarea
+                      id="td"
+                      className="textarea"
+                      maxLength={2000}
+                      value={f.templateDesc}
+                      onChange={(e) => set("templateDesc", e.target.value)}
+                      placeholder="Contoh: latar gelap, teks besar kuning, potongan cepat tiap 2 detik…"
+                    />
+                  </div>
+                )}
+              </section>
+            )}
+
+            {step === 3 && (
+              <section>
+                <h3 className="block-h">
+                  <span className="n">04</span>Branding
+                </h3>
+                <div className="grid2 field">
+                  <div>
+                    <label className="label" htmlFor="bn">
+                      Nama kanal / brand <small>opsional</small>
+                    </label>
+                    <input
+                      id="bn"
+                      className="input"
+                      maxLength={80}
+                      value={f.brandName}
+                      onChange={(e) => set("brandName", e.target.value)}
+                      placeholder="Contoh: Fakta Menarik"
+                    />
+                  </div>
+                  <div>
+                    <label className="label" htmlFor="bh">
+                      Handle YouTube <small>opsional</small>
+                    </label>
+                    <input
+                      id="bh"
+                      className="input"
+                      maxLength={40}
+                      value={f.brandHandle}
+                      onChange={(e) => set("brandHandle", e.target.value)}
+                      placeholder="@faktamenarik"
+                    />
+                  </div>
+                </div>
+                <p className="hint">Boleh dilewati. Kosongkan brand bila video tanpa nama kanal, pojok layar akan bersih.</p>
+              </section>
+            )}
+
+            {step === 4 && (
+              <section>
+                <h3 className="block-h">
+                  <span className="n">05</span>Voice-over
+                </h3>
+                {(
+                  [
+                    ["upload", `VO sendiri (total ${VIDEO_COST} kredit)`, "Upload file audio di bawah."],
+                    ["tts", `TTS server (total ${VIDEO_COST + TTS_COST} kredit)`, "Voice-over dibuat otomatis dari naskahmu."],
+                  ] as [VoType, string, string][]
+                ).map(([k, t, d]) => (
+                  <label key={k} className={`choice ${f.voType === k ? "on" : ""}`}>
+                    <input type="radio" name="vo" checked={f.voType === k} onChange={() => set("voType", k)} />
+                    <span className="radio" />
+                    <span>
+                      <b>{t}</b>
+                      <span className="d">{d}</span>
+                    </span>
+                  </label>
+                ))}
+                {f.voType === "upload" && (
+                  <div className="field">
+                    <div className="label">
+                      File VO <small>mp3 / wav / m4a / ogg · maks 50 MB</small>
+                    </div>
+                    <div
+                      className={`drop ${f.voFileName ? "has" : ""}`}
+                      onClick={() => fileRef.current?.click()}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && fileRef.current?.click()}
+                    >
+                      <span className="ico">
+                        <Icon d={f.voFileName ? ICONS.headphones : ICONS.upload} />
+                      </span>
+                      <div>
+                        <b>{f.voFileName || "Pilih file audio"}</b>
+                        <div className="hint" style={{ margin: 0 }}>
+                          {f.voFileName ? "Klik untuk ganti file" : "Klik untuk memilih dari perangkatmu"}
+                        </div>
+                      </div>
+                      <input
+                        ref={fileRef}
+                        type="file"
+                        accept="audio/*,.mp3,.wav,.m4a,.ogg"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) {
+                            if (file.size > 50 * 1024 * 1024) {
+                              toast("File terlalu besar (maks 50 MB).", "error");
+                              return;
+                            }
+                            setF((prev) => ({ ...prev, voFileName: file.name, voFile: file }));
+                          }
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {step === 5 && (
+              <section>
+                <h3 className="block-h">
+                  <span className="n">06</span>Catatan
+                </h3>
+                <div className="field">
+                  <label className="label" htmlFor="notes">
+                    Catatan tambahan <small>opsional</small>
+                  </label>
+                  <textarea
+                    id="notes"
+                    className="textarea"
+                    maxLength={1000}
+                    style={{ minHeight: 140 }}
+                    value={f.notes}
+                    onChange={(e) => set("notes", e.target.value)}
+                    placeholder="Ada permintaan khusus? Tulis di sini, atau lewati saja."
+                  />
+                </div>
+              </section>
+            )}
+
+            {step === 6 && (
+              <section>
+                <h3 className="block-h">
+                  <span className="n">07</span>Invoice
+                </h3>
+                <p className="hint" style={{ marginTop: 0 }}>
+                  Cek lagi pilihanmu. Klik baris mana pun untuk mengubahnya, lalu kembali ke invoice ini.
+                </p>
+                <div className="invoice-rows">
+                  <button type="button" className="invoice-row" onClick={() => editStep(0)}>
+                    <span>Topik / naskah</span>
+                    <b>{topicSummary || "Belum diisi"}</b>
+                  </button>
+                  <button type="button" className="invoice-row" onClick={() => editStep(1)}>
+                    <span>Rasio</span>
+                    <b>{f.ratio}</b>
+                  </button>
+                  <button type="button" className="invoice-row" onClick={() => editStep(2)}>
+                    <span>Template</span>
+                    <b>{TEMPLATE_LABEL[f.template]}</b>
+                  </button>
+                  <button type="button" className="invoice-row" onClick={() => editStep(3)}>
+                    <span>Branding</span>
+                    <b>{brandSummary}</b>
+                  </button>
+                  <button type="button" className="invoice-row" onClick={() => editStep(4)}>
+                    <span>Voice-over</span>
+                    <b>{f.voType === "tts" ? "TTS server" : `VO sendiri${f.voFileName ? ` · ${f.voFileName}` : ""}`}</b>
+                  </button>
+                  <button type="button" className="invoice-row" onClick={() => editStep(5)}>
+                    <span>Catatan</span>
+                    <b>{f.notes.trim() || "Tidak ada"}</b>
+                  </button>
+                </div>
+                <div className="invoice-cost">
+                  <div className="sum-row">
+                    <span>Generate video</span>
+                    <b>{VIDEO_COST} kredit</b>
+                  </div>
+                  {f.voType === "tts" && (
+                    <div className="sum-row">
+                      <span>TTS server</span>
+                      <b>+{TTS_COST} kredit</b>
+                    </div>
+                  )}
+                  <div className="sum-row">
+                    <span>Biaya order</span>
+                    <b>{cost} kredit</b>
+                  </div>
+                  <div className="sum-row">
+                    <span>Saldo sekarang</span>
+                    <b>{user.credits} kredit</b>
+                  </div>
+                  <div className="sum-row total">
+                    <span>Sisa setelah order</span>
+                    <span style={{ color: after < 0 ? "var(--mute)" : undefined, textDecoration: after < 0 ? "line-through" : undefined }}>
+                      {after}
+                    </span>
+                  </div>
+                </div>
+                <div className="note">
+                  <Icon d={ICONS.clock} size={18} />
+                  <span>
+                    Order aktif: {active}/{MAX_ACTIVE}. Diproses otomatis sesuai urutan antrean.
+                  </span>
+                </div>
+                {after < 0 && <p className="err">Saldo kredit tidak cukup untuk order ini.</p>}
+              </section>
+            )}
           </div>
-        </aside>
+
+          {err && <p className="err">{err}</p>}
+
+          <div className="wizard-nav">
+            {step > 0 ? (
+              <button type="button" className="btn btn-ghost" onClick={goBack} disabled={busy}>
+                Kembali
+              </button>
+            ) : (
+              <span />
+            )}
+            {step < 6 ? (
+              <button type="button" className="btn btn-halo" onClick={goNext}>
+                <Go>{returnToInvoice ? "Kembali ke invoice" : step === 5 ? "Lihat invoice" : "Lanjut"}</Go>
+              </button>
+            ) : (
+              <button type="submit" className="btn btn-lg btn-halo" disabled={after < 0 || busy}>
+                <Go>{busy ? "Mengirim…" : "Buat order"}</Go>
+              </button>
+            )}
+          </div>
+        </div>
       </form>
     </Page>
   );
