@@ -932,7 +932,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/queue/public' && req.method === 'GET') {
       res.setHeader('Cache-Control', 'no-store');
-      return sendJson(res, 200, publicQueue(!!user));
+      return sendJson(res, 200, { ...publicQueue(!!user), serviceOn: db.serviceOn !== false });
     }
     if (p === '/auth/google' && req.method === 'GET') {
       if (!googleConfigured()) return redirect(res, '/login?auth_error=google_not_configured');

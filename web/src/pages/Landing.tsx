@@ -66,6 +66,7 @@ interface PublicQueueOrder {
   createdAt: number;
 }
 interface PublicQueueData {
+  serviceOn?: boolean;
   counts: { menunggu: number; diproses: number; selesai: number };
   orders: PublicQueueOrder[];
   updatedAt: number;
@@ -108,6 +109,9 @@ function PublicQueue() {
           Status order yang sedang berjalan
         </Head>
         <div className="public-queue">
+          <div style={{ marginBottom: 14 }}>
+            {data?.serviceOn === false ? <span className="service-badge off"><i />Layanan OFF · order baru ditutup, order berjalan tetap diproses</span> : <span className="service-badge on"><i />Layanan ON · menerima order baru</span>}
+          </div>
           <div className="queue-summary" aria-label="Ringkasan antrean">
             <div><b>{data?.counts.menunggu ?? "…"}</b><span>Menunggu</span></div>
             <div><b>{data?.counts.diproses ?? "…"}</b><span>Sedang diproses</span></div>

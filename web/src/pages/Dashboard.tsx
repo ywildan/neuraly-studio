@@ -39,6 +39,7 @@ export default function Dashboard() {
           <Go>Order baru</Go>
         </Link>
       </div>
+      <div style={{ marginBottom: 14 }}>{serviceOn ? <span className="service-badge on"><i />Layanan ON · menerima order baru</span> : <span className="service-badge off"><i />Layanan OFF · order baru ditutup, order berjalan tetap diproses</span>}</div>
       {!serviceOn && <div className="service-banner" role="status"><b>Layanan sedang tutup sementara.</b> Order baru belum bisa dibuat; order yang sudah berjalan tetap diproses dan hasil yang selesai tetap bisa diunduh.</div>}
 
       <section className="balance-grid">
@@ -111,7 +112,10 @@ export default function Dashboard() {
                     </p>
                   )}
                 </div>
-                <span className={`badge ${STATUS_CLASS[o.status]}`}>{STATUS_LABEL[o.status]}</span>
+                <span style={{ display: "inline-flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                  <span className={`badge ${STATUS_CLASS[o.status]}`}>{STATUS_LABEL[o.status]}</span>
+                  {(o.status === "menunggu" || o.status === "diproses") && (serviceOn ? <span className="service-badge on"><i />Layanan ON · menerima order baru</span> : <span className="service-badge off"><i />Layanan OFF · order baru ditutup, order berjalan tetap diproses</span>)}
+                </span>
                 <div className="acts">
                   {o.status === "selesai" && o.hasResult && (
                     <a className="btn btn-sm" href={`/orders/${o.id}/download`}>

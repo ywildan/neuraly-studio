@@ -262,7 +262,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     let t: ReturnType<typeof setTimeout>;
     let stopped = false;
     const tick = async () => {
-      if (userRef.current && document.visibilityState === "visible") await refresh();
+      if (document.visibilityState === "visible") await refresh();
       if (stopped) return;
       const hasActive = ordersRef.current.some((o) => o.status === "menunggu" || o.status === "diproses");
       t = setTimeout(tick, userRef.current && hasActive ? 5000 : 30000);
