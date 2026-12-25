@@ -359,10 +359,7 @@ function Pricing() {
   return (
     <section className="section tight" id="harga">
       <div className="wrap">
-        <Head
-          kicker="Harga kredit"
-          lead={`Harga dihitung per video. Akun baru dapat ${START_CREDITS} kredit, cukup untuk 1 video TTS server atau ${Math.floor(START_CREDITS / VIDEO_COST)} video VO sendiri.`}
-        >
+        <Head kicker="Harga kredit">
           Harga per video
         </Head>
         <Reveal className="prices">
@@ -407,10 +404,6 @@ function Pricing() {
             </ul>
           </div>
         </Reveal>
-        <p className="muted" style={{ marginTop: 20 }}>
-          Butuh kredit tambahan? <b>1 quantity = 10 kredit Rp10.000</b>, ambil 5 quantity (50 kredit) diskon jadi <b>Rp40.000</b>.{" "}
-          <Link to="/beli-kredit">Beli kredit</Link>. Bila order gagal, kredit yang terpotong dikembalikan penuh.
-        </p>
       </div>
     </section>
   );
