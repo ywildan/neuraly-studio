@@ -54,6 +54,7 @@ function loadDb() {
   if (!db.sessions) db.sessions = {};
   if (!Array.isArray(db.auditLog)) db.auditLog = [];
   if (!Array.isArray(db.deviceClaims)) db.deviceClaims = [];
+  if (typeof db.serviceOn !== 'boolean') db.serviceOn = true;
 }
 function saveDb() {
   const tmp = DB_FILE + '.tmp';
@@ -753,6 +754,7 @@ async function readJson(req) {
 function apiError(res, status, msg) { return sendJson(res, status, { ok: false, error: msg }); }
 // Buat order dari fields+files terparse. Mengembalikan order atau melempar {status,message}.
 function createOrder(user, fields, files, ip) {
+  if (db.serviceOn === false) throw Object.assign(new Error('Layanan sedang tutup sementara dan tidak menerima order baru. Order yang sudah berjalan tetap diproses.'), { status: 503 });
   const topic = String(fields.topic || '').trim();
   const template = ['andalan', 'ink-azure', 'sendiri'].includes(fields.template) ? fields.template : 'andalan';
   const templateDesc = String(fields.templateDesc || '').trim();
@@ -1026,11 +1028,20 @@ const server = http.createServer(async (req, res) => {
 
     // ---------- API JSON untuk UI React ----------
     if (p === '/api/bootstrap' && req.method === 'GET') {
-      if (user && user.banned) return sendJson(res, 200, { ok: true, user: null, orders: [], banned: true, buyCreditFormUrl: BUY_CREDIT_FORM_URL });
+      if (user && user.banned) return sendJson(res, 200, { ok: true, user: null, orders: [], banned: true, buyCreditFormUrl: BUY_CREDIT_FORM_URL, serviceOn: db.serviceOn !== false });
       const orders = !user ? [] : (user.isAdmin ? db.orders : db.orders.filter(o => o.username === user.username));
       // Substatus AI + narator + sumber riset hanya untuk admin.
       const mapOrder = user && user.isAdmin ? adminOrder : publicOrder;
-      return sendJson(res, 200, { ok: true, user: publicUser(user), orders: orders.map(mapOrder), banned: false, buyCreditFormUrl: BUY_CREDIT_FORM_URL });
+      return sendJson(res, 200, { ok: true, user: publicUser(user), orders: orders.map(mapOrder), banned: false, buyCreditFormUrl: BUY_CREDIT_FORM_URL, serviceOn: db.serviceOn !== false });
+    }
+    if (p === '/api/admin/service' && req.method === 'POST') {
+      if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
+      const body = await readJson(req);
+      if (typeof body.on !== 'boolean') return apiError(res, 400, 'Nilai on harus boolean.');
+      db.serviceOn = body.on;
+      auditLog(body.on ? 'layanan-dinyalakan' : 'layanan-dimatiakan', 'layanan', user.username, body.on ? 'Order baru dibuka lagi.' : 'Order baru ditolak; order berjalan tetap diproses.');
+      saveDb();
+      return sendJson(res, 200, { ok: true, serviceOn: db.serviceOn });
     }
     if (p === '/api/admin/users' && req.method === 'GET') {
       if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');

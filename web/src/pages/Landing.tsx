@@ -8,9 +8,14 @@ import { PhoneMock, SCENES } from "../components/PhoneMock";
 
 /* ───────── hero ───────── */
 function Hero() {
-  const { user } = useStore();
+  const { user, serviceOn } = useStore();
   return (
     <section className="hero">
+      {!serviceOn && (
+        <div className="wrap" style={{ paddingTop: 18 }}>
+          <div className="service-banner" role="status"><b>Layanan sedang tutup sementara.</b> Order baru belum bisa dibuat; order yang sudah berjalan tetap diproses dan hasil yang selesai tetap bisa diunduh.</div>
+        </div>
+      )}
       <div className="wrap hero-inner">
         <div>
           <h1 className="display">

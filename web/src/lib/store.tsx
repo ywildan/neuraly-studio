@@ -164,6 +164,8 @@ interface Store {
   orders: Order[];
   banned: boolean;
   buyCreditFormUrl: string;
+  serviceOn: boolean;
+  adminSetService: (on: boolean) => Promise<{ ok: boolean; serviceOn?: boolean; error?: string }>;
   refresh: () => Promise<void>;
   logout: () => Promise<void>;
   createOrder: (i: NewOrderInput) => Promise<Result>;
@@ -221,6 +223,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [orders, setOrders] = useState<Order[]>([]);
   const [banned, setBanned] = useState(false);
   const [buyCreditFormUrl, setBuyCreditFormUrl] = useState("");
+  const [serviceOn, setServiceOn] = useState(true);
 
   const inflightRef = useRef(false);
   const lastRefreshRef = useRef(0);
@@ -240,6 +243,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setOrders(Array.isArray(d.orders) ? d.orders : []);
         setBanned(!!d.banned);
         setBuyCreditFormUrl(typeof d.buyCreditFormUrl === "string" ? d.buyCreditFormUrl : "");
+        setServiceOn(d.serviceOn !== false);
       }
       setReady(true);
     } finally {
@@ -298,6 +302,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     orders,
     banned,
     buyCreditFormUrl,
+    serviceOn,
+    async adminSetService(on) {
+      const r = await api("/api/admin/service", jsonInit({ on }));
+      if (r.ok) setServiceOn(!!r.serviceOn);
+      return r;
+    },
     refresh,
     queuePosition,
     activeCount,

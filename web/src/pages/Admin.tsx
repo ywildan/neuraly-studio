@@ -8,7 +8,8 @@ import { Page } from "../components/Layout";
 import NotFound from "./NotFound";
 
 export function AdminList() {
-  const { user, orders: all, fetchAiConfig, testAi } = useStore();
+  const { user, orders: all, fetchAiConfig, testAi, serviceOn, adminSetService } = useStore();
+  const [svcBusy, setSvcBusy] = useState(false);
   const [tab, setTab] = useState<"order" | "pengguna">("order");
   const [filter, setFilter] = useState<Order["status"] | null>(null);
   const [aiConfig, setAiConfig] = useState<AiConfig | null>(null);
@@ -36,6 +37,35 @@ export function AdminList() {
         </div>
         <span className="admin-tag">Admin</span>
       </div>
+      <section className="panel service-switch">
+        <div>
+          <span className="eyebrow">Layanan</span>
+          <p className="muted" style={{ margin: "6px 0 0" }}>
+            {serviceOn
+              ? "Layanan menyala: order baru diterima seperti biasa."
+              : "Layanan mati: order baru ditolak server, banner tampil ke pengguna. Login, dashboard, unduhan, panel admin, dan order berjalan tetap jalan."}
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={serviceOn}
+          aria-label="Layanan menerima order baru"
+          className={`switch ${serviceOn ? "on" : ""}`}
+          disabled={svcBusy}
+          onClick={async () => {
+            const next = !serviceOn;
+            if (!window.confirm(next ? "Nyalakan layanan? Order baru akan diterima lagi." : "Matikan layanan? Order baru akan ditolak server sampai dinyalakan lagi. Order berjalan tetap diproses.")) return;
+            setSvcBusy(true);
+            const r = await adminSetService(next);
+            setSvcBusy(false);
+            if (!r.ok) window.alert(r.error || "Gagal mengubah layanan.");
+          }}
+        >
+          <i />
+          <span>{serviceOn ? "ON" : "OFF"}</span>
+        </button>
+      </section>
       <div className="admin-tabs" role="tablist" aria-label="Panel admin">
         <button type="button" role="tab" aria-selected={tab === "order"} className={tab === "order" ? "on" : ""} onClick={() => setTab("order")}>
           Order

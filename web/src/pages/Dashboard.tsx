@@ -14,7 +14,7 @@ const TABS: { k: "semua" | Status; l: string }[] = [
 ];
 
 export default function Dashboard() {
-  const { user, orders, queuePosition } = useStore();
+  const { user, orders, queuePosition, serviceOn } = useStore();
   const [tab, setTab] = useState<"semua" | Status>("semua");
 
   if (!user) {
@@ -35,10 +35,11 @@ export default function Dashboard() {
             Halo, <em>{user.username}.</em>
           </h1>
         </div>
-        <Link className="btn btn-lg btn-halo" to="/order/new">
+      <Link className="btn btn-lg btn-halo" to="/order/new">
           <Go>Order baru</Go>
         </Link>
       </div>
+      {!serviceOn && <div className="service-banner" role="status"><b>Layanan sedang tutup sementara.</b> Order baru belum bisa dibuat; order yang sudah berjalan tetap diproses dan hasil yang selesai tetap bisa diunduh.</div>}
 
       <section className="balance-grid">
         <div className="balance">
