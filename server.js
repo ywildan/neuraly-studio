@@ -113,9 +113,10 @@ const TEMPLATE_LABEL = {
   app: 'Template dari app',
   sendiri: 'Template sendiri (deskripsi user)'
 };
-const TEMPLATE_INK_AZURE_DESC = 'Video mengikuti rasio pilihan user (9:16 1080×1920 / 16:9 1920×1080 / 1:1 1080×1080) 60FPS, 50 sampai 65 detik mengikuti VO. Motion-design editorial 2D bersih: kartu putih dan mockup/kartu dummy bergerak mengikuti narasi (bukan slideshow/3D). Palet ink navy #0a1430 / putih-paper / gradasi biru #6aa5ff → #2f6df0 → #1a42a8. Headline serif display besar dengan aksen italic biru, tanpa subtitle penuh, tanpa progress bar. 5 scene: hook → penjelasan inti → detail/spek/batas → syarat & risiko jujur → penutup CTA subscribe.';
+const FRAME_TEXT_RULE = 'ATURAN TEKS DI FRAME (WAJIB, TANPA PENGECUALIAN): DILARANG KERAS menampilkan label adegan/scene di dalam video dalam bentuk apa pun — termasuk nomor urut bagian (01, 02, 03, ...), nama bagian (Pembuka, Inti, Detail, Syarat, Risiko, Penutup, Hook, CTA, dan sejenisnya), eyebrow/kicker struktur, penanda bab, dan progress/step indicator. Urutan dan penomoran bagian hanya panduan internal produksi dan TIDAK BOLEH pernah muncul sebagai teks, grafis, atau watermark di frame mana pun. Teks yang boleh tampil hanya headline/kata kunci isi narasi, angka/fakta isi, dan branding kanal bila diminta. Sebelum upload, QC setiap frame/adegan: bila ada label adegan, nomor bagian, nama bagian, eyebrow struktur, atau progress indicator yang tampil, frame itu DITOLAK — hapus labelnya dan render ulang bagian itu sebelum hasil dikirim.';
+const TEMPLATE_INK_AZURE_DESC = 'Video mengikuti rasio pilihan user (9:16 1080×1920 / 16:9 1920×1080 / 1:1 1080×1080) 60FPS, 50 sampai 65 detik mengikuti VO. Motion-design editorial 2D bersih: kartu putih dan mockup/kartu dummy bergerak mengikuti narasi (bukan slideshow/3D). Palet ink navy #0a1430 / putih-paper / gradasi biru #6aa5ff → #2f6df0 → #1a42a8. Headline serif display besar dengan aksen italic biru, tanpa subtitle penuh, tanpa progress bar. Alur internal lima bagian (panduan produksi saja, jangan pernah ditulis/ditampilkan di frame): pembuka menarik → penjelasan inti → detail/spek/batas → syarat & risiko jujur → penutup ajakan subscribe. ' + FRAME_TEXT_RULE;
 const TEMPLATE_DESC = { andalan: null, 'ink-azure': TEMPLATE_INK_AZURE_DESC };
-const TEMPLATE_ANDALAN_DESC = 'Shorts vertikal 9:16 1080×1920 60FPS, 50 sampai 65 detik mengikuti VO. Motion-design editorial 2D: mockup/kartu dummy bergerak mengikuti narasi (bukan slideshow/3D). Palet ink black / deep charcoal / warm canvas / vivid coral / cobalt blue / acid lime. Headline display besar saja, tanpa subtitle penuh, tanpa progress bar. 5 scene: hook → penjelasan inti → detail/spek/batas → syarat & risiko jujur → penutup CTA subscribe.';
+const TEMPLATE_ANDALAN_DESC = 'Shorts vertikal 9:16 1080×1920 60FPS, 50 sampai 65 detik mengikuti VO. Motion-design editorial 2D: mockup/kartu dummy bergerak mengikuti narasi (bukan slideshow/3D). Palet ink black / deep charcoal / warm canvas / vivid coral / cobalt blue / acid lime. Headline display besar saja, tanpa subtitle penuh, tanpa progress bar. Alur internal lima bagian (panduan produksi saja, jangan pernah ditulis/ditampilkan di frame): pembuka menarik → penjelasan inti → detail/spek/batas → syarat & risiko jujur → penutup ajakan subscribe. ' + FRAME_TEXT_RULE;
 TEMPLATE_DESC.andalan = TEMPLATE_ANDALAN_DESC;
 
 function parseCookies(req) {
@@ -454,9 +455,9 @@ function narratorPrompt(o) {
     ? `\n\nFakta dari riset web (hanya pakai fakta dari sumber ini dan topik user; jangan mengarang angka, tanggal, kutipan, atau nama spesifik di luar sumber/topik):\n` +
       sources.map((s, i) => `[Sumber ${i + 1}] ${s.title} (${s.url})\n${s.snippet}`).join('\n\n')
     : '\n\nTidak ada hasil riset web. Hanya pakai isi topik/naskah user; DILARANG mengarang angka, tanggal, kutipan, statistik, atau nama spesifik yang tidak ada di topik user.';
-  const system = 'Kamu penulis narator video pendek Bahasa Indonesia. Tulis teks narator polos saja: tanpa judul, tanpa markdown, tanpa label scene, tanpa sitasi/URL di dalam narasi.';
+  const system = 'Kamu penulis narator video pendek Bahasa Indonesia. Tulis teks narator polos saja: tanpa judul, tanpa markdown, tanpa label adegan/bagian, tanpa nomor urut bagian, tanpa nama bagian seperti Pembuka/Inti/Hook/CTA, tanpa sitasi/URL di dalam narasi. Nama-nama alur di instruksi hanya panduan internal, jangan pernah ditulis di teks narator.';
   const user = `Tulis narator 135-150 kata untuk video 50-65 detik.
-Alur: hook kuat di kalimat pertama -> penjelasan inti -> detail/spek/batas -> syarat & risiko yang jujur -> penutup CTA subscribe.
+Alur internal (jangan ditulis labelnya): kalimat pertama menarik -> penjelasan inti -> detail/spek/batas -> syarat & risiko yang jujur -> penutup ajakan subscribe.
 Bahasa Indonesia lisan yang enak dibacakan voice-over, kalimat pendek.
 ${brand}
 Template: ${TEMPLATE_LABEL[o.template] || o.template}${o.template === 'sendiri' && o.templateDesc ? `\nDeskripsi template user: ${o.templateDesc}` : ''}
@@ -639,14 +640,14 @@ function publicAi(o) {
 function masterPromptPackage(req, order) {
   const base = publicBase(req);
   const brandLine = order.brandName
-    ? `Branding video: tampilkan nama kanal "${order.brandName}"${order.brandHandle ? ` (${order.brandHandle})` : ''} di pojok layar setiap scene, dan CTA subscribe diarahkan ke kanal itu. DILARANG menampilkan nama kanal/brand lain apa pun di dalam video.`
+    ? `Branding video: tampilkan nama kanal "${order.brandName}"${order.brandHandle ? ` (${order.brandHandle})` : ''} di pojok layar sepanjang video, dan CTA subscribe diarahkan ke kanal itu. DILARANG menampilkan nama kanal/brand lain apa pun di dalam video.`
     : `Branding video: JANGAN tampilkan nama kanal/brand apa pun di dalam video (termasuk "Info Menarik" dan "Neuraly Studio"). Pojok layar bersih, CTA subscribe generik tanpa nama kanal.`;
   const ai = order.ai || {};
   const narrator = String(ai.narrator || '').trim();
   let voLine;
   if (order.voType === 'upload') {
     voLine = `Voice-over: file audio dari user, unduh di ${base}/api/orders/${order.id}/vo?token=${order.uploadToken}` +
-      (narrator ? `\nNarator final di bawah adalah panduan urutan scene/headline mengikuti audio user; jangan ganti audionya.` : '');
+      (narrator ? `\nNarator final di bawah adalah panduan urutan headline mengikuti audio user; jangan ganti audionya.` : '');
   } else if (ai.ttsFile) {
     voLine = `Voice-over: audio TTS server sudah dibuat, unduh langsung di ${ttsLinkUrl(order, base)}` +
       (ai.ttsDurationEstSec ? ` (durasi estimasi ±${ai.ttsDurationEstSec} detik)` : '') +
@@ -657,7 +658,7 @@ function masterPromptPackage(req, order) {
     voLine = `Voice-over: buat TTS dari naskah di bawah (permintaan TTS server, dieksekusi admin/worker).`;
   }
   const narratorBlock = narrator
-    ? `\n\nNARATOR FINAL (pakai apa adanya untuk voice-over dan urutan headline scene, jangan diparafrase):\n${narrator}`
+    ? `\n\nNARATOR FINAL (pakai apa adanya untuk voice-over dan urutan headline, jangan diparafrase):\n${narrator}`
     : '';
   return `PAKET ORDER NEURALY STUDIO ${order.id}
 ======================================
@@ -667,12 +668,13 @@ ${order.topic}
 Template: ${TEMPLATE_LABEL[order.template] || order.template}${TEMPLATE_DESC[order.template] ? `\nSpesifikasi template:\n${TEMPLATE_DESC[order.template]}` : ''}${order.template === 'sendiri' && order.templateDesc ? `\nDeskripsi template dari user:\n${order.templateDesc}` : ''}
 Rasio video: ${order.ratio}
 ${brandLine}
+${FRAME_TEXT_RULE}
 ${voLine}
 Catatan user: ${order.notes || '-'}${narratorBlock}
 
 TUGAS:
 1. Buat/render video sesuai topik, template, dan rasio di atas. Pakai voice-over sesuai keterangan.
-2. Hasil akhir WAJIB file MP4.
+2. QC WAJIB sebelum upload: periksa setiap frame/adegan hasil render. Bila ada label adegan, nomor/nama bagian, eyebrow struktur, atau progress indicator yang tampil di frame, hasil DITOLAK — hapus dan render ulang bagian itu. Hasil akhir WAJIB file MP4.
 3. Kirim hasil render ke server Neuraly Studio dengan perintah ini (token sekali pakai, kedaluwarsa ${fmtTime(order.tokenExpires)}):
 
 curl -X POST "${base}/api/orders/${order.id}/result" -H "x-upload-token: ${order.uploadToken}" -F "file=@hasil.mp4;type=video/mp4"
@@ -1151,7 +1153,6 @@ const server = http.createServer(async (req, res) => {
         <p><a class="btn btn-lg" href="${user ? '/order/new' : '/register'}">${user ? 'Buat order' : 'Daftar & dapat 10 kredit gratis'} →</a></p>
       </div>
       <div class="phone-wrap" aria-hidden="true"><div class="phone"><div class="phone-screen">
-        <span class="scene-tag">Scene 1 · Hook</span>
         <div class="hd">Satu ide.<br><span>Satu video.</span></div>
         <div class="dummy"></div>
         <div class="handle">Nama Kanal Kamu · @handlekamu</div>
@@ -1220,8 +1221,8 @@ const server = http.createServer(async (req, res) => {
       <form method="post" action="/order" enctype="multipart/form-data">
         <div class="field"><label>Topik / naskah</label><textarea name="topic" required maxlength="4000" placeholder="Contoh: Fakta unik tentang kopi, gaya santai, 45 detik..."></textarea></div>
         <div class="field"><label>Template</label>
-          <label class="radio"><input type="radio" name="template" value="andalan" checked><span><b>Creative Suite Reimagined: Bold Creative Editorial</b> <span class="badge b-selesai">andalan</span><br><span class="muted">Template editorial universal untuk kanal apa pun — nama kanal di video mengikuti kolom branding di bawah. Shorts 9:16 1080×1920 60FPS, 50 sampai 65 detik mengikuti VO, motion-design editorial 2D (mockup/kartu dummy bergerak mengikuti narasi, bukan slideshow/3D), headline display besar saja tanpa subtitle penuh & tanpa progress bar, 5 scene: hook → penjelasan inti → detail/spek/batas → syarat & risiko jujur → CTA subscribe.</span></span></label>
-          <label class="radio"><input type="radio" name="template" value="ink-azure"><span><b>Ink &amp; Azure</b><br><span class="muted">Editorial biru-putih: ink navy, gradasi biru, headline serif aksen italic biru, kartu putih bersih. 50 sampai 65 detik mengikuti VO, 5 scene hook sampai CTA.</span></span></label>
+          <label class="radio"><input type="radio" name="template" value="andalan" checked><span><b>Creative Suite Reimagined: Bold Creative Editorial</b> <span class="badge b-selesai">andalan</span><br><span class="muted">Template editorial universal untuk kanal apa pun — nama kanal di video mengikuti kolom branding di bawah. Shorts 9:16 1080×1920 60FPS, 50 sampai 65 detik mengikuti VO, motion-design editorial 2D (mockup/kartu dummy bergerak mengikuti narasi, bukan slideshow/3D), headline display besar saja tanpa subtitle penuh & tanpa progress bar, alur lima bagian dari pembuka sampai ajakan subscribe.</span></span></label>
+          <label class="radio"><input type="radio" name="template" value="ink-azure"><span><b>Ink &amp; Azure</b><br><span class="muted">Editorial biru-putih: ink navy, gradasi biru, headline serif aksen italic biru, kartu putih bersih. 50 sampai 65 detik mengikuti VO, alur lima bagian dari pembuka sampai ajakan subscribe.</span></span></label>
           <label class="radio"><input type="radio" name="template" value="sendiri"><span><b>Template sendiri</b><br><span class="muted">Jelaskan gaya visual yang kamu mau di kolom bawah.</span></span></label>
         </div>
         <div class="field"><label>Deskripsi template sendiri (isi bila memilih template sendiri)</label>
