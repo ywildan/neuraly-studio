@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 export type Status = "menunggu" | "diproses" | "selesai" | "gagal";
@@ -157,7 +157,7 @@ export const useStore = () => {
 /* Semua panggilan API aman: kegagalan jaringan tidak pernah melempar error. */
 async function api(path: string, init?: RequestInit): Promise<any> {
   try {
-    const res = await fetch(path, { credentials: "same-origin", ...init });
+    const res = await fetch(path, { credentials: "same-origin", cache: "no-store", ...init });
     let data: any = null;
     try {
       data = await res.json();
@@ -181,26 +181,67 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
 
+  const inflightRef = useRef(false);
+  const lastRefreshRef = useRef(0);
+  const userRef = useRef<User | null>(null);
+  const ordersRef = useRef<Order[]>([]);
+  userRef.current = user;
+  ordersRef.current = orders;
+
   const refresh = useCallback(async () => {
-    const d = await api("/api/bootstrap");
-    if (d && d.ok !== false) {
-      setUser(d.user ?? null);
-      setOrders(Array.isArray(d.orders) ? d.orders : []);
+    if (inflightRef.current) return;
+    inflightRef.current = true;
+    lastRefreshRef.current = Date.now();
+    try {
+      const d = await api("/api/bootstrap");
+      if (d && d.ok !== false) {
+        setUser(d.user ?? null);
+        setOrders(Array.isArray(d.orders) ? d.orders : []);
+      }
+      setReady(true);
+    } finally {
+      inflightRef.current = false;
     }
-    setReady(true);
   }, []);
   useEffect(() => {
     refresh();
   }, [refresh]);
 
-  // sinkronkan status order secara berkala selama user masuk
+  // Dashboard/detail order auto-update tanpa refresh manual: polling 5 detik
+  // selama ada order aktif (menunggu/diproses), 30 detik bila semua selesai,
+  // hanya saat tab terlihat. Refresh hanya mengganti data store, jadi form,
+  // scroll, dan draft admin tidak terganggu.
   useEffect(() => {
-    if (!user) return;
-    const t = setInterval(() => {
-      if (document.visibilityState === "visible") refresh();
-    }, 20000);
-    return () => clearInterval(t);
-  }, [user, refresh]);
+    let t: ReturnType<typeof setTimeout>;
+    let stopped = false;
+    const tick = async () => {
+      if (userRef.current && document.visibilityState === "visible") await refresh();
+      if (stopped) return;
+      const hasActive = ordersRef.current.some((o) => o.status === "menunggu" || o.status === "diproses");
+      t = setTimeout(tick, userRef.current && hasActive ? 5000 : 30000);
+    };
+    t = setTimeout(tick, 5000);
+    return () => {
+      stopped = true;
+      clearTimeout(t);
+    };
+  }, [refresh]);
+
+  // Kembali ke tab / fokus jendela: segarkan seketika (throttle 2 detik)
+  // supaya status Selesai + tombol unduh langsung tampil.
+  useEffect(() => {
+    const onWake = () => {
+      if (!userRef.current || document.visibilityState !== "visible") return;
+      if (Date.now() - lastRefreshRef.current < 2000) return;
+      refresh();
+    };
+    document.addEventListener("visibilitychange", onWake);
+    window.addEventListener("focus", onWake);
+    return () => {
+      document.removeEventListener("visibilitychange", onWake);
+      window.removeEventListener("focus", onWake);
+    };
+  }, [refresh]);
 
   const queuePosition = useCallback((o: Order) => o.queuePosition ?? null, []);
   const activeCount = useCallback(
