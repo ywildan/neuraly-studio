@@ -1,3 +1,4 @@
+import { Link } from "../lib/router";
 import { START_CREDITS } from "../lib/store";
 import { Cross, Rings } from "../components/ui";
 
@@ -51,7 +52,8 @@ export default function Auth() {
             <span>Lanjutkan dengan Google</span>
           </a>
           <p className="muted" style={{ marginTop: 20, fontSize: 14 }}>
-            Kami hanya memakai nama, email, dan foto profil Google untuk akun Neuraly Studio.
+            Kami hanya memakai nama, email, dan foto profil Google untuk akun Neuraly Studio. Dengan melanjutkan, kamu menyetujui{" "}
+            <Link to="/syarat">Syarat &amp; Ketentuan</Link>.
           </p>
         </div>
       </section>

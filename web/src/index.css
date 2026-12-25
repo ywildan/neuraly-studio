@@ -2379,6 +2379,28 @@ button {
   animation: btn-breathe 2.4s ease-in-out infinite;
 }
 
+
+/* syarat & ketentuan */
+.terms {
+  max-width: 780px;
+}
+.terms section {
+  margin-top: 34px;
+}
+.terms h2 {
+  font-family: var(--display);
+  font-weight: 400;
+  font-size: 1.7rem;
+  letter-spacing: -0.02em;
+  margin-bottom: 10px;
+}
+.terms p {
+  color: var(--ink-2);
+  line-height: 1.75;
+  margin-top: 10px;
+  overflow-wrap: break-word;
+}
+
 /* contoh hasil nyata */
 .result-preview {
   display: grid;

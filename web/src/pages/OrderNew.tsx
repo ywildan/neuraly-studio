@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { navigate } from "../lib/router";
+import { Link, navigate } from "../lib/router";
 import { MAX_ACTIVE, TEMPLATE_LABEL, TTS_COST, VIDEO_COST, useStore } from "../lib/store";
 import type { NewOrderInput, TemplateKey, VoType } from "../lib/store";
 import { useToast } from "../lib/toast";
@@ -424,6 +424,9 @@ export default function OrderNew() {
                     Order aktif: {active}/{MAX_ACTIVE}. Diproses otomatis sesuai urutan antrean.
                   </span>
                 </div>
+                <p className="muted" style={{ fontSize: 13 }}>
+                  Dengan membuat order, kamu menyetujui <Link to="/syarat">Syarat &amp; Ketentuan</Link>, termasuk masa simpan file hasil 30 hari.
+                </p>
                 {after < 0 && <p className="err">Saldo kredit tidak cukup untuk order ini.</p>}
               </section>
             )}

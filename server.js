@@ -1055,7 +1055,7 @@ const server = http.createServer(async (req, res) => {
     }
     // Rute SPA memakai hash; URL bersih (mis. /login, redirect OAuth ke /dashboard)
     // diarahkan ke bentuk hash-nya, query dipertahankan sebelum hash.
-    if (req.method === 'GET' && (/^\/(login|register|dashboard|order\/new|admin)$/.test(p) || /^\/(order|admin\/order)\/NS-\d+$/.test(p))) {
+    if (req.method === 'GET' && (/^\/(login|register|dashboard|order\/new|admin|syarat|terms)$/.test(p) || /^\/(order|admin\/order)\/NS-\d+$/.test(p))) {
       res.writeHead(302, { Location: '/' + url.search + '#' + p });
       return res.end();
     }

@@ -168,6 +168,9 @@ export function Footer() {
               <li>
                 <button onClick={() => goSection("faq", route)}>FAQ</button>
               </li>
+              <li>
+                <Link to="/syarat">Syarat &amp; Ketentuan</Link>
+              </li>
             </ul>
           </div>
           <div>
