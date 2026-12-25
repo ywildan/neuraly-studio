@@ -23,6 +23,17 @@ const PUBLIC_HOST = (() => { try { return new URL(PUBLIC_BASE_URL).hostname; } c
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET || '';
 const ADMIN_EMAILS = new Set(String(process.env.ADMIN_EMAILS || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean));
+// Integrasi AI internal admin. Semua key hanya dari env server, tidak pernah
+// dikirim ke browser atau ditulis ke log.
+const AI_BASE_URL = (process.env.AI_BASE_URL || 'https://router.neuraly.web.id/v1').replace(/\/+$/, '');
+const AI_API_KEY = process.env.AI_API_KEY || '';
+const AI_TEXT_MODEL = process.env.AI_TEXT_MODEL || '';
+const AI_TTS_MODEL = process.env.AI_TTS_MODEL || '';
+const AI_TTS_VOICE = process.env.AI_TTS_VOICE || '';
+// Adapter search bawaan berbentuk Tavily: POST {SEARCH_BASE_URL}/search.
+const SEARCH_BASE_URL = (process.env.SEARCH_BASE_URL || 'https://api.tavily.com').replace(/\/+$/, '');
+const SEARCH_API_KEY = process.env.SEARCH_API_KEY || '';
+const AI_MAX_ATTEMPTS = 3;
 const START_CREDITS = 10;
 const VIDEO_COST = 2;
 const TTS_COST = 3;
@@ -282,14 +293,313 @@ function publicQueue(includeOrders) {
     })) : [],
   };
 }
+
+// ---------- AI internal admin (narator + riset + TTS) ----------
+// Substatus di order.ai hanya untuk panel admin; publicOrder tidak memuatnya.
+function defaultAi() {
+  return {
+    status: 'idle', narrator: '', attempts: 0, error: '', updatedAt: null,
+    research: { status: 'idle', query: '', sources: [], error: '', updatedAt: null },
+    researchAttempts: 0,
+    ttsStatus: 'idle', ttsAttempts: 0, ttsError: '', ttsFile: null, ttsDurationEstSec: null,
+  };
+}
+function ensureAi(o) {
+  if (!o.ai || typeof o.ai !== 'object') o.ai = defaultAi();
+  const d = defaultAi();
+  for (const k of Object.keys(d)) if (o.ai[k] === undefined) o.ai[k] = d[k];
+  if (!o.ai.research || typeof o.ai.research !== 'object') o.ai.research = d.research;
+  for (const k of Object.keys(d.research)) if (o.ai.research[k] === undefined) o.ai.research[k] = d.research[k];
+  if (!Array.isArray(o.ai.research.sources)) o.ai.research.sources = [];
+  return o.ai;
+}
+function sanitizeAiError(err) {
+  let msg = String((err && err.message) || err || 'Terjadi kesalahan.').replace(/\s+/g, ' ').trim();
+  for (const secret of [AI_API_KEY, SEARCH_API_KEY]) {
+    if (secret) msg = msg.split(secret).join('[redacted]');
+  }
+  return msg.slice(0, 300) || 'Terjadi kesalahan.';
+}
+function aiConfig() {
+  const missing = [];
+  if (!AI_API_KEY) missing.push('AI_API_KEY');
+  if (!AI_TEXT_MODEL) missing.push('AI_TEXT_MODEL');
+  if (!AI_TTS_MODEL) missing.push('AI_TTS_MODEL');
+  if (!AI_TTS_VOICE) missing.push('AI_TTS_VOICE');
+  return {
+    baseUrl: AI_BASE_URL, hasKey: !!AI_API_KEY,
+    textModel: AI_TEXT_MODEL, ttsModel: AI_TTS_MODEL, voice: AI_TTS_VOICE,
+    missing,
+    search: { baseUrl: SEARCH_BASE_URL, hasKey: !!SEARCH_API_KEY, configured: !!SEARCH_API_KEY },
+  };
+}
+function textAiMissing() {
+  const m = [];
+  if (!AI_API_KEY) m.push('AI_API_KEY');
+  if (!AI_TEXT_MODEL) m.push('AI_TEXT_MODEL');
+  return m;
+}
+function ttsAiMissing() {
+  const m = [];
+  if (!AI_API_KEY) m.push('AI_API_KEY');
+  if (!AI_TTS_MODEL) m.push('AI_TTS_MODEL');
+  if (!AI_TTS_VOICE) m.push('AI_TTS_VOICE');
+  return m;
+}
+async function fetchWithTimeout(url, options, timeoutMs) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: ctrl.signal });
+  } catch (err) {
+    if (err && err.name === 'AbortError') throw new Error(`Timeout ${Math.round(timeoutMs / 1000)} detik menghubungi layanan AI/search.`);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function readErrorSnippet(res) {
+  try {
+    const text = await res.text();
+    let msg = text;
+    try {
+      const j = JSON.parse(text);
+      msg = (j.error && (j.error.message || j.error)) || j.message || text;
+    } catch {}
+    return sanitizeAiError(`HTTP ${res.status}: ${String(msg).slice(0, 200)}`);
+  } catch {
+    return `HTTP ${res.status}`;
+  }
+}
+function researchRank(source, topic) {
+  let host = '';
+  try { host = new URL(source.url).hostname.toLowerCase().replace(/^www\./, ''); } catch { return 9; }
+  if (host.endsWith('.go.id') || host.endsWith('.gov')) return 0;
+  if (host.endsWith('.ac.id') || host.endsWith('.edu')) return 1;
+  // Situs resmi brand yang disebut di topik: label domain utama muncul di topik.
+  const label = host.split('.')[0];
+  if (label.length >= 3 && String(topic || '').toLowerCase().includes(label)) return 1;
+  return 2;
+}
+async function runResearch(o) {
+  const ai = ensureAi(o);
+  const query = String(o.topic || '').replace(/\s+/g, ' ').trim().slice(0, 240);
+  ai.researchAttempts += 1;
+  ai.research = { status: 'searching', query, sources: [], error: '', updatedAt: Date.now() };
+  ai.updatedAt = Date.now();
+  saveDb();
+  try {
+    const res = await fetchWithTimeout(`${SEARCH_BASE_URL}/search`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${SEARCH_API_KEY}` },
+      body: JSON.stringify({ query, search_depth: 'basic', max_results: 5, include_answer: false }),
+    }, 30000);
+    if (!res.ok) throw new Error(await readErrorSnippet(res));
+    const data = await res.json().catch(() => null);
+    const raw = data && Array.isArray(data.results) ? data.results : [];
+    const sources = raw
+      .filter(r => r && r.url)
+      .map(r => ({
+        title: String(r.title || r.url).slice(0, 200),
+        url: String(r.url).slice(0, 500),
+        snippet: String(r.content || r.snippet || '').replace(/\s+/g, ' ').trim().slice(0, 500),
+      }))
+      .map((src, i) => ({ src, i, rank: researchRank(src, o.topic) }))
+      .sort((a, b) => a.rank - b.rank || a.i - b.i)
+      .slice(0, 5)
+      .map(x => x.src);
+    ai.research = {
+      status: sources.length >= 2 ? 'ready' : 'thin',
+      query, sources, error: '', updatedAt: Date.now(),
+    };
+  } catch (err) {
+    ai.research = { status: 'error', query, sources: [], error: sanitizeAiError(err), updatedAt: Date.now() };
+  }
+  ai.updatedAt = Date.now();
+  saveDb();
+  return ai.research;
+}
+function narratorPrompt(o) {
+  const ai = ensureAi(o);
+  const brand = o.brandName
+    ? `Nama kanal: "${o.brandName}"${o.brandHandle ? ` (${o.brandHandle})` : ''}. CTA subscribe diarahkan ke kanal itu saja, jangan sebut kanal/brand lain.`
+    : 'Tanpa branding: CTA subscribe generik, jangan sebut nama kanal/brand apa pun.';
+  const sources = (ai.research.sources || []).filter(s => s.snippet);
+  const researchBlock = sources.length
+    ? `\n\nFakta dari riset web (hanya pakai fakta dari sumber ini dan topik user; jangan mengarang angka, tanggal, kutipan, atau nama spesifik di luar sumber/topik):\n` +
+      sources.map((s, i) => `[Sumber ${i + 1}] ${s.title} (${s.url})\n${s.snippet}`).join('\n\n')
+    : '\n\nTidak ada hasil riset web. Hanya pakai isi topik/naskah user; DILARANG mengarang angka, tanggal, kutipan, statistik, atau nama spesifik yang tidak ada di topik user.';
+  const system = 'Kamu penulis narator video pendek Bahasa Indonesia. Tulis teks narator polos saja: tanpa judul, tanpa markdown, tanpa label scene, tanpa sitasi/URL di dalam narasi.';
+  const user = `Tulis narator 135-150 kata untuk video 50-65 detik.
+Alur: hook kuat di kalimat pertama -> penjelasan inti -> detail/spek/batas -> syarat & risiko yang jujur -> penutup CTA subscribe.
+Bahasa Indonesia lisan yang enak dibacakan voice-over, kalimat pendek.
+${brand}
+Template: ${TEMPLATE_LABEL[o.template] || o.template}${o.template === 'sendiri' && o.templateDesc ? `\nDeskripsi template user: ${o.templateDesc}` : ''}
+Rasio video: ${o.ratio}
+Topik / naskah user:
+${o.topic}
+Catatan user: ${o.notes || '-'}${researchBlock}
+
+Keluarkan hanya teks narator finalnya.`;
+  return { system, user };
+}
+const narratorJobs = new Set();
+const ttsJobs = new Set();
+const researchJobs = new Set();
+async function generateNarrator(o, { researchFirst = false } = {}) {
+  const ai = ensureAi(o);
+  if (narratorJobs.has(o.id)) return;
+  narratorJobs.add(o.id);
+  try {
+    if (researchFirst && SEARCH_API_KEY && ai.research.status === 'idle' && ai.researchAttempts < AI_MAX_ATTEMPTS) {
+      await runResearch(o);
+    } else if (!SEARCH_API_KEY && ai.research.status === 'idle') {
+      ai.research = { status: 'skipped', query: '', sources: [], error: '', updatedAt: Date.now() };
+    }
+    ai.attempts += 1;
+    ai.status = 'generating';
+    ai.error = '';
+    ai.updatedAt = Date.now();
+    saveDb();
+    const { system, user } = narratorPrompt(o);
+    const res = await fetchWithTimeout(`${AI_BASE_URL}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AI_API_KEY}` },
+      body: JSON.stringify({
+        model: AI_TEXT_MODEL, temperature: 0.7,
+        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+      }),
+    }, 60000);
+    if (!res.ok) throw new Error(await readErrorSnippet(res));
+    const data = await res.json().catch(() => null);
+    const content = data && data.choices && data.choices[0] && data.choices[0].message
+      ? String(data.choices[0].message.content || '').trim() : '';
+    if (!content) throw new Error('Respons model kosong/tidak memuat narator.');
+    ai.narrator = content.slice(0, 4000);
+    if (ai.ttsFile) ai.ttsError = 'Narator berubah setelah TTS dibuat. Buat ulang TTS agar audio cocok dengan narator final.';
+    ai.status = 'ready';
+    ai.error = '';
+  } catch (err) {
+    ai.status = 'error';
+    ai.error = sanitizeAiError(err);
+  } finally {
+    ai.updatedAt = Date.now();
+    saveDb();
+    narratorJobs.delete(o.id);
+  }
+}
+function startNarratorJob(o, opts) {
+  // Async: klaim/endpoint tidak menunggu AI selesai.
+  generateNarrator(o, opts).catch(() => {});
+}
+async function generateTts(o) {
+  const ai = ensureAi(o);
+  if (ttsJobs.has(o.id)) return;
+  ttsJobs.add(o.id);
+  try {
+    ai.ttsAttempts += 1;
+    ai.ttsStatus = 'generating';
+    ai.ttsError = '';
+    ai.updatedAt = Date.now();
+    saveDb();
+    const res = await fetchWithTimeout(`${AI_BASE_URL}/audio/speech`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AI_API_KEY}` },
+      body: JSON.stringify({ model: AI_TTS_MODEL, voice: AI_TTS_VOICE, input: ai.narrator, response_format: 'mp3' }),
+    }, 120000);
+    if (!res.ok) throw new Error(await readErrorSnippet(res));
+    const ct = String(res.headers.get('content-type') || '');
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (!buf.length || ct.includes('application/json') || ct.includes('text/html')) {
+      throw new Error('Respons TTS bukan file audio.');
+    }
+    const fileName = `${o.id}-ai.mp3`;
+    fs.writeFileSync(path.join(VO_DIR, fileName), buf);
+    const words = ai.narrator.trim().split(/\s+/).filter(Boolean).length;
+    ai.ttsFile = fileName;
+    ai.ttsDurationEstSec = Math.max(1, Math.round(words / 2.5));
+    ai.ttsStatus = 'ready';
+    ai.ttsError = '';
+  } catch (err) {
+    ai.ttsStatus = 'error';
+    ai.ttsError = sanitizeAiError(err);
+  } finally {
+    ai.updatedAt = Date.now();
+    saveDb();
+    ttsJobs.delete(o.id);
+  }
+}
+function startTtsJob(o) {
+  generateTts(o).catch(() => {});
+}
+async function researchOnly(o) {
+  if (researchJobs.has(o.id) || narratorJobs.has(o.id)) return;
+  researchJobs.add(o.id);
+  try { await runResearch(o); } finally { researchJobs.delete(o.id); }
+}
+function markInterruptedAiJobs() {
+  let changed = false;
+  for (const o of db.orders) {
+    if (o.status !== 'diproses' || !o.ai) continue;
+    const ai = ensureAi(o);
+    if (ai.status === 'generating') {
+      ai.status = 'error';
+      ai.error = 'Generate narator terputus restart server. Silakan regenerate.';
+      changed = true;
+    }
+    if (ai.research.status === 'searching') {
+      ai.research.status = 'error';
+      ai.research.error = 'Riset terputus restart server. Silakan riset ulang.';
+      changed = true;
+    }
+    if (ai.ttsStatus === 'generating') {
+      ai.ttsStatus = 'error';
+      ai.ttsError = 'TTS terputus restart server. Silakan coba lagi.';
+      changed = true;
+    }
+    if (changed) ai.updatedAt = Date.now();
+  }
+  if (changed) saveDb();
+}
+function publicAi(o) {
+  const ai = ensureAi(o);
+  return {
+    status: ai.status, narrator: ai.narrator || '', attempts: ai.attempts || 0,
+    maxAttempts: AI_MAX_ATTEMPTS, error: ai.error || '', updatedAt: ai.updatedAt || null,
+    researchAttempts: ai.researchAttempts || 0,
+    research: {
+      status: ai.research.status, query: ai.research.query || '',
+      sources: (ai.research.sources || []).map(s => ({ title: s.title, url: s.url, snippet: s.snippet })),
+      error: ai.research.error || '', updatedAt: ai.research.updatedAt || null,
+    },
+    ttsStatus: ai.ttsStatus, ttsAttempts: ai.ttsAttempts || 0, ttsError: ai.ttsError || '',
+    ttsFile: ai.ttsFile || null, ttsDurationEstSec: ai.ttsDurationEstSec || null,
+  };
+}
+
 function masterPromptPackage(req, order) {
   const base = publicBase(req);
   const brandLine = order.brandName
     ? `Branding video: tampilkan nama kanal "${order.brandName}"${order.brandHandle ? ` (${order.brandHandle})` : ''} di pojok layar setiap scene, dan CTA subscribe diarahkan ke kanal itu. DILARANG menampilkan nama kanal/brand lain apa pun di dalam video.`
     : `Branding video: JANGAN tampilkan nama kanal/brand apa pun di dalam video (termasuk "Info Menarik" dan "Neuraly Studio"). Pojok layar bersih, CTA subscribe generik tanpa nama kanal.`;
-  const voLine = order.voType === 'upload'
-    ? `Voice-over: file audio dari user, unduh di ${base}/api/orders/${order.id}/vo?token=${order.uploadToken}`
-    : `Voice-over: buat TTS dari naskah di bawah (permintaan TTS server, dieksekusi admin/worker).`;
+  const ai = order.ai || {};
+  const narrator = String(ai.narrator || '').trim();
+  let voLine;
+  if (order.voType === 'upload') {
+    voLine = `Voice-over: file audio dari user, unduh di ${base}/api/orders/${order.id}/vo?token=${order.uploadToken}` +
+      (narrator ? `\nNarator final di bawah adalah panduan urutan scene/headline mengikuti audio user; jangan ganti audionya.` : '');
+  } else if (ai.ttsFile) {
+    voLine = `Voice-over: audio TTS server sudah dibuat, unduh di ${base}/api/orders/${order.id}/vo?token=${order.uploadToken}` +
+      (ai.ttsDurationEstSec ? ` (durasi estimasi ±${ai.ttsDurationEstSec} detik)` : '') +
+      `. Pakai audio itu apa adanya, sesuaikan durasi video mengikuti audio.`;
+  } else if (narrator) {
+    voLine = `Voice-over: buat TTS persis dari NARATOR FINAL di bawah (permintaan TTS server), jangan parafrase teksnya.`;
+  } else {
+    voLine = `Voice-over: buat TTS dari naskah di bawah (permintaan TTS server, dieksekusi admin/worker).`;
+  }
+  const narratorBlock = narrator
+    ? `\n\nNARATOR FINAL (pakai apa adanya untuk voice-over dan urutan headline scene, jangan diparafrase):\n${narrator}`
+    : '';
   return `PAKET ORDER NEURALY STUDIO ${order.id}
 ======================================
 Topik / naskah:
@@ -299,7 +609,7 @@ Template: ${TEMPLATE_LABEL[order.template] || order.template}${TEMPLATE_DESC[ord
 Rasio video: ${order.ratio}
 ${brandLine}
 ${voLine}
-Catatan user: ${order.notes || '-'}
+Catatan user: ${order.notes || '-'}${narratorBlock}
 
 TUGAS:
 1. Buat/render video sesuai topik, template, dan rasio di atas. Pakai voice-over sesuai keterangan.
@@ -325,6 +635,9 @@ function publicOrder(o) {
     resultLink: o.resultLink || '', queuePosition: queuePosition(o),
     tokenExpires: o.status === 'diproses' ? (o.tokenExpires || null) : null,
   };
+}
+function adminOrder(o) {
+  return { ...publicOrder(o), ai: publicAi(o) };
 }
 async function readJson(req) {
   const buf = await readBody(req, 1024 * 1024);
@@ -363,6 +676,7 @@ function createOrder(user, fields, files) {
     status: 'menunggu', createdAt: Date.now(), voFile: null, resultFile: null, resultLink: null,
     uploadToken: null, tokenHash: null, tokenExpires: null, tokenUsed: false,
     ttsCharged: voType === 'tts' ? TTS_COST : 0, creditCharged, refunded: false,
+    ai: defaultAi(),
   };
   if (voType === 'upload') {
     order.voFile = id + voExt;
@@ -380,9 +694,22 @@ function claimOrder(o) {
     o.tokenHash = sha256(o.uploadToken);
     o.tokenExpires = Date.now() + TOKEN_TTL_MS;
     o.tokenUsed = false;
-    saveDb();
+    const ai = ensureAi(o);
+    const missing = textAiMissing();
+    if (missing.length) {
+      // Fallback manual: klaim tetap sukses, paket lama tetap bisa dipakai.
+      ai.status = 'manual';
+      ai.error = `AI belum terkonfigurasi (${missing.join(', ')} belum diisi di env server). Kerjakan manual dari paket master prompt.`;
+      if (ai.research.status === 'idle') ai.research.status = 'skipped';
+      ai.updatedAt = Date.now();
+      saveDb();
+    } else {
+      saveDb();
+      startNarratorJob(o, { researchFirst: true });
+    }
   }
 }
+markInterruptedAiJobs();
 function failOrder(o) {
   if (['menunggu', 'diproses'].includes(o.status)) {
     o.status = 'gagal';
@@ -498,7 +825,32 @@ const server = http.createServer(async (req, res) => {
     // ---------- API JSON untuk UI React ----------
     if (p === '/api/bootstrap' && req.method === 'GET') {
       const orders = !user ? [] : (user.isAdmin ? db.orders : db.orders.filter(o => o.username === user.username));
-      return sendJson(res, 200, { ok: true, user: publicUser(user), orders: orders.map(publicOrder) });
+      // Substatus AI + narator + sumber riset hanya untuk admin.
+      const mapOrder = user && user.isAdmin ? adminOrder : publicOrder;
+      return sendJson(res, 200, { ok: true, user: publicUser(user), orders: orders.map(mapOrder) });
+    }
+    if (p === '/api/admin/ai/config' && req.method === 'GET') {
+      if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
+      return sendJson(res, 200, { ok: true, config: aiConfig() });
+    }
+    if (p === '/api/admin/ai/test' && req.method === 'POST') {
+      if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
+      if (!AI_API_KEY) return sendJson(res, 200, { ok: false, error: 'AI_API_KEY belum diisi di env server.' });
+      try {
+        const r = await fetchWithTimeout(`${AI_BASE_URL}/models`, {
+          headers: { Authorization: `Bearer ${AI_API_KEY}` },
+        }, 30000);
+        if (!r.ok) return sendJson(res, 200, { ok: false, error: await readErrorSnippet(r) });
+        const data = await r.json().catch(() => null);
+        const ids = data && Array.isArray(data.data) ? data.data.map(m => m && m.id).filter(Boolean) : [];
+        return sendJson(res, 200, {
+          ok: true, modelCount: ids.length,
+          textModelPresent: AI_TEXT_MODEL ? ids.includes(AI_TEXT_MODEL) : null,
+          ttsModelPresent: AI_TTS_MODEL ? ids.includes(AI_TTS_MODEL) : null,
+        });
+      } catch (err) {
+        return sendJson(res, 200, { ok: false, error: sanitizeAiError(err) });
+      }
     }
     if ((p === '/api/auth/login' || p === '/api/auth/register') && req.method === 'POST') {
       return apiError(res, 410, 'Masuk dan daftar sekarang memakai Google.');
@@ -515,7 +867,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true, id: order.id, order: publicOrder(order) });
       } catch (e) { return apiError(res, e.status || 400, e.message); }
     }
-    const apiAdminM = /^\/api\/admin\/orders\/(NS-\d+)\/(claim|fail|fallback|package)$/.exec(p);
+    const apiAdminM = /^\/api\/admin\/orders\/(NS-\d+)\/(claim|fail|fallback|package|ai\/generate|ai\/research|ai\/save|ai\/tts)$/.exec(p);
     if (apiAdminM) {
       if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
       const o = db.orders.find(x => x.id === apiAdminM[1]);
@@ -525,8 +877,50 @@ const server = http.createServer(async (req, res) => {
         if (o.status !== 'diproses' || !o.uploadToken || o.tokenUsed) return apiError(res, 409, 'Paket hanya tersedia saat order diproses dan token belum dipakai.');
         return sendJson(res, 200, { ok: true, package: masterPromptPackage(req, o) });
       }
-      if (action === 'claim' && req.method === 'POST') { claimOrder(o); return sendJson(res, 200, { ok: true, order: publicOrder(o) }); }
-      if (action === 'fail' && req.method === 'POST') { failOrder(o); return sendJson(res, 200, { ok: true, order: publicOrder(o) }); }
+      if (action === 'claim' && req.method === 'POST') { claimOrder(o); return sendJson(res, 200, { ok: true, order: adminOrder(o) }); }
+      if (action === 'fail' && req.method === 'POST') { failOrder(o); return sendJson(res, 200, { ok: true, order: adminOrder(o) }); }
+      if (action.startsWith('ai/') && req.method === 'POST') {
+        const ai = ensureAi(o);
+        if (o.status !== 'diproses') return apiError(res, 409, 'AI hanya berjalan saat order diproses (klaim dulu).');
+        if (action === 'ai/generate') {
+          const missing = textAiMissing();
+          if (missing.length) return apiError(res, 409, `AI belum terkonfigurasi: ${missing.join(', ')} belum diisi di env server.`);
+          if (narratorJobs.has(o.id) || ai.status === 'generating' || ai.research.status === 'searching') return apiError(res, 409, 'Narator sedang dibuat, tunggu selesai.');
+          if (ai.attempts >= AI_MAX_ATTEMPTS) return apiError(res, 409, `Batas generate narator ${AI_MAX_ATTEMPTS} kali per order sudah habis. Edit manual saja.`);
+          startNarratorJob(o, { researchFirst: ai.research.status === 'idle' });
+          return sendJson(res, 202, { ok: true, order: adminOrder(o) });
+        }
+        if (action === 'ai/research') {
+          if (!SEARCH_API_KEY) return apiError(res, 409, 'SEARCH_API_KEY belum diisi di env server, riset search tidak bisa jalan.');
+          if (researchJobs.has(o.id) || narratorJobs.has(o.id) || ai.research.status === 'searching' || ai.status === 'generating') return apiError(res, 409, 'Riset/narator sedang berjalan, tunggu selesai.');
+          if (ai.researchAttempts >= AI_MAX_ATTEMPTS) return apiError(res, 409, `Batas riset ${AI_MAX_ATTEMPTS} kali per order sudah habis.`);
+          researchOnly(o).catch(() => {});
+          return sendJson(res, 202, { ok: true, order: adminOrder(o) });
+        }
+        if (action === 'ai/save') {
+          const body = await readJson(req);
+          const narrator = String(body.narrator || '').trim().slice(0, 4000);
+          if (!narrator) return apiError(res, 400, 'Narator tidak boleh kosong.');
+          if (ai.status === 'generating') return apiError(res, 409, 'Narator sedang dibuat, tunggu selesai sebelum edit.');
+          if (ai.ttsFile && narrator !== ai.narrator) ai.ttsError = 'Narator diubah setelah TTS dibuat. Buat ulang TTS agar audio cocok dengan narator final.';
+          ai.narrator = narrator;
+          ai.status = 'ready';
+          ai.error = '';
+          ai.updatedAt = Date.now();
+          saveDb();
+          return sendJson(res, 200, { ok: true, order: adminOrder(o) });
+        }
+        if (action === 'ai/tts') {
+          if (o.voType !== 'tts') return apiError(res, 409, 'Order ini memakai VO upload user, TTS server tidak diperlukan.');
+          if (!String(ai.narrator || '').trim()) return apiError(res, 409, 'Narator belum ada. Generate/edit narator dulu.');
+          const missing = ttsAiMissing();
+          if (missing.length) return apiError(res, 409, `TTS belum terkonfigurasi: ${missing.join(', ')} belum diisi di env server.`);
+          if (ttsJobs.has(o.id) || ai.ttsStatus === 'generating') return apiError(res, 409, 'TTS sedang dibuat, tunggu selesai.');
+          if (ai.ttsAttempts >= AI_MAX_ATTEMPTS) return apiError(res, 409, `Batas TTS ${AI_MAX_ATTEMPTS} kali per order sudah habis.`);
+          startTtsJob(o);
+          return sendJson(res, 202, { ok: true, order: adminOrder(o) });
+        }
+      }
       if (action === 'fallback' && req.method === 'POST') {
         const body = await readJson(req);
         const link = String(body.link || '').trim();
@@ -534,7 +928,7 @@ const server = http.createServer(async (req, res) => {
         if (o.status !== 'diproses') return apiError(res, 409, 'Order tidak dalam status diproses.');
         o.resultLink = link; o.status = 'selesai'; o.doneAt = Date.now();
         o.tokenUsed = true; o.uploadToken = null; saveDb();
-        return sendJson(res, 200, { ok: true, order: publicOrder(o) });
+        return sendJson(res, 200, { ok: true, order: adminOrder(o) });
       }
       return apiError(res, 405, 'Metode tidak didukung.');
     }
@@ -545,7 +939,7 @@ const server = http.createServer(async (req, res) => {
       return res.end();
     }
     // SPA React (hasil build singlefile) untuk semua GET halaman
-    if (req.method === 'GET' && !p.startsWith('/api/') && !/^\/orders\/NS-\d+\/download$/.test(p) && !/^\/admin\/vo\/NS-\d+$/.test(p)) {
+    if (req.method === 'GET' && !p.startsWith('/api/') && !/^\/orders\/NS-\d+\/download$/.test(p) && !/^\/admin\/vo(-ai)?\/NS-\d+$/.test(p)) {
       const appFile = path.join(__dirname, 'public', 'app.html');
       if (fs.existsSync(appFile)) {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
@@ -687,7 +1081,7 @@ const server = http.createServer(async (req, res) => {
         id, username: user.username, topic, template, templateDesc, brandName, brandHandle, ratio, voType, notes,
         status: 'menunggu', createdAt: Date.now(), voFile: null, resultFile: null, resultLink: null,
         uploadToken: null, tokenHash: null, tokenExpires: null, tokenUsed: false,
-        ttsCharged: voType === 'tts' ? TTS_COST : 0, creditCharged, refunded: false
+        ttsCharged: voType === 'tts' ? TTS_COST : 0, creditCharged, refunded: false, ai: defaultAi()
       };
       if (voType === 'upload') {
         order.voFile = id + voFileName;
@@ -799,15 +1193,29 @@ const server = http.createServer(async (req, res) => {
       return fs.createReadStream(file).pipe(res);
     }
 
+    const adminVoAiM = /^\/admin\/vo-ai\/(NS-\d+)$/.exec(p);
+    if (adminVoAiM && req.method === 'GET') {
+      if (!user || !user.isAdmin) return errorPage(res, user, 403, 'Khusus admin.');
+      const o = db.orders.find(x => x.id === adminVoAiM[1]);
+      const ttsFile = o && o.ai && o.ai.ttsFile;
+      if (!o || !ttsFile) return errorPage(res, user, 404, 'Audio TTS AI tidak ditemukan.');
+      const file = path.join(VO_DIR, path.basename(ttsFile));
+      if (!fs.existsSync(file)) return errorPage(res, user, 404, 'File audio TTS hilang.');
+      res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Disposition': `inline; filename="${path.basename(ttsFile)}"`, 'Content-Length': fs.statSync(file).size });
+      return fs.createReadStream(file).pipe(res);
+    }
+
     // ---------- API hasil render (token sekali pakai per order) ----------
     const apiVoM = /^\/api\/orders\/(NS-\d+)\/vo$/.exec(p);
     if (apiVoM && req.method === 'GET') {
       const o = db.orders.find(x => x.id === apiVoM[1]);
       const token = url.searchParams.get('token') || req.headers['x-upload-token'] || '';
-      if (!o || !o.voFile || !o.tokenHash || sha256(String(token)) !== o.tokenHash || o.tokenUsed || o.tokenExpires < Date.now()) {
+      // VO upload user, atau audio TTS AI untuk order TTS server — token sama.
+      const voName = o ? (o.voType === 'upload' ? o.voFile : (o.ai && o.ai.ttsFile)) : null;
+      if (!o || !voName || !o.tokenHash || sha256(String(token)) !== o.tokenHash || o.tokenUsed || o.tokenExpires < Date.now()) {
         return sendJson(res, 403, { ok: false, error: 'token tidak valid/kedaluwarsa' });
       }
-      const file = path.join(VO_DIR, o.voFile);
+      const file = path.join(VO_DIR, path.basename(voName));
       if (!fs.existsSync(file)) return sendJson(res, 404, { ok: false, error: 'VO tidak ditemukan' });
       res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': fs.statSync(file).size });
       return fs.createReadStream(file).pipe(res);

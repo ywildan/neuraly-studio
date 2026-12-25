@@ -13,6 +13,49 @@ export interface User {
   credits: number;
   isAdmin: boolean;
 }
+/* Substatus AI internal — hanya diterima akun admin dari server. */
+export interface AiResearchSource {
+  title: string;
+  url: string;
+  snippet: string;
+}
+export interface AiState {
+  status: "idle" | "generating" | "ready" | "error" | "manual";
+  narrator: string;
+  attempts: number;
+  maxAttempts: number;
+  error: string;
+  updatedAt: number | null;
+  researchAttempts: number;
+  research: {
+    status: "idle" | "searching" | "ready" | "error" | "skipped" | "thin";
+    query: string;
+    sources: AiResearchSource[];
+    error: string;
+    updatedAt: number | null;
+  };
+  ttsStatus: "idle" | "generating" | "ready" | "error";
+  ttsAttempts: number;
+  ttsError: string;
+  ttsFile: string | null;
+  ttsDurationEstSec: number | null;
+}
+export interface AiConfig {
+  baseUrl: string;
+  hasKey: boolean;
+  textModel: string;
+  ttsModel: string;
+  voice: string;
+  missing: string[];
+  search: { baseUrl: string; hasKey: boolean; configured: boolean };
+}
+export interface AiTestResult {
+  ok: boolean;
+  error?: string;
+  modelCount?: number;
+  textModelPresent?: boolean | null;
+  ttsModelPresent?: boolean | null;
+}
 export interface Order {
   id: string;
   username: string;
@@ -35,6 +78,7 @@ export interface Order {
   queuePosition?: number | null;
   tokenExpires?: number | null;
   creditCharged?: number;
+  ai?: AiState;
 }
 
 export const START_CREDITS = 10;
@@ -90,6 +134,12 @@ interface Store {
   fail: (id: string) => Promise<Result>;
   fallbackLink: (id: string, link: string) => Promise<Result>;
   fetchPackage: (id: string) => Promise<{ ok: boolean; package?: string; error?: string }>;
+  fetchAiConfig: () => Promise<{ ok: boolean; config?: AiConfig; error?: string }>;
+  testAi: () => Promise<AiTestResult>;
+  aiGenerate: (id: string) => Promise<Result>;
+  aiResearch: (id: string) => Promise<Result>;
+  aiSave: (id: string, narrator: string) => Promise<Result>;
+  aiTts: (id: string) => Promise<Result>;
   queuePosition: (o: Order) => number | null;
   activeCount: (username: string) => number;
 }
@@ -199,6 +249,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     },
     async fetchPackage(id) {
       return api(`/api/admin/orders/${id}/package`);
+    },
+    async fetchAiConfig() {
+      return api("/api/admin/ai/config");
+    },
+    async testAi() {
+      return api("/api/admin/ai/test", { method: "POST" });
+    },
+    async aiGenerate(id) {
+      const r = await api(`/api/admin/orders/${id}/ai/generate`, { method: "POST" });
+      if (r.ok) await refresh();
+      return r;
+    },
+    async aiResearch(id) {
+      const r = await api(`/api/admin/orders/${id}/ai/research`, { method: "POST" });
+      if (r.ok) await refresh();
+      return r;
+    },
+    async aiSave(id, narrator) {
+      const r = await api(`/api/admin/orders/${id}/ai/save`, jsonInit({ narrator }));
+      if (r.ok) await refresh();
+      return r;
+    },
+    async aiTts(id) {
+      const r = await api(`/api/admin/orders/${id}/ai/tts`, { method: "POST" });
+      if (r.ok) await refresh();
+      return r;
     },
   };
 

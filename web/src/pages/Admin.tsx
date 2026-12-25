@@ -1,15 +1,22 @@
 import { useEffect, useState } from "react";
 import { Link, navigate } from "../lib/router";
 import { STATUS_CLASS, STATUS_LABEL, TEMPLATE_LABEL, fmtTime, useStore } from "../lib/store";
-import type { Order } from "../lib/store";
+import type { AiConfig, AiTestResult, Order } from "../lib/store";
 import { useToast } from "../lib/toast";
 import { BackArrow, Counter, Go } from "../components/ui";
 import { Page } from "../components/Layout";
 import NotFound from "./NotFound";
 
 export function AdminList() {
-  const { user, orders: all } = useStore();
+  const { user, orders: all, fetchAiConfig, testAi } = useStore();
   const [filter, setFilter] = useState<Order["status"] | null>(null);
+  const [aiConfig, setAiConfig] = useState<AiConfig | null>(null);
+  const [aiTest, setAiTest] = useState<AiTestResult | null>(null);
+  const [testing, setTesting] = useState(false);
+  useEffect(() => {
+    if (user?.isAdmin) fetchAiConfig().then((r) => { if (r.ok && r.config) setAiConfig(r.config); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.isAdmin]);
   if (!user) {
     navigate("/login");
     return null;
@@ -66,6 +73,46 @@ export function AdminList() {
           {filter ? `Menampilkan ${visible.length} order berstatus ${STATUS_LABEL[filter]}.` : `Menampilkan semua ${orders.length} order, terbaru paling atas.`}
         </span>
       </div>
+      <div className="panel ai-config">
+        <div className="ai-config-head">
+          <div>
+            <span className="eyebrow">Integrasi AI (internal)</span>
+            <p className="muted" style={{ margin: "6px 0 0" }}>
+              Narator + riset + TTS jalan saat order diklaim. Key hanya di env server, tidak tampil di sini.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost btn-noico"
+            disabled={testing || !aiConfig}
+            onClick={async () => {
+              setTesting(true);
+              setAiTest(await testAi());
+              setTesting(false);
+            }}
+          >
+            {testing ? "Mengetes…" : "Tes koneksi router"}
+          </button>
+        </div>
+        {aiConfig ? (
+          <dl className="ai-config-grid">
+            <div><dt>Router</dt><dd className="mono">{aiConfig.baseUrl}</dd></div>
+            <div><dt>API key router</dt><dd>{aiConfig.hasKey ? "Terisi" : "Belum diisi (AI_API_KEY)"}</dd></div>
+            <div><dt>Model teks</dt><dd>{aiConfig.textModel || "Belum diisi (AI_TEXT_MODEL)"}</dd></div>
+            <div><dt>Model TTS · suara</dt><dd>{aiConfig.ttsModel ? `${aiConfig.ttsModel} · ${aiConfig.voice || "suara belum diisi"}` : "Belum diisi (AI_TTS_MODEL / AI_TTS_VOICE)"}</dd></div>
+            <div><dt>Riset search</dt><dd>{aiConfig.search.configured ? `Terkonfigurasi · ${aiConfig.search.baseUrl}` : `Belum terkonfigurasi (SEARCH_API_KEY) · ${aiConfig.search.baseUrl}`}</dd></div>
+          </dl>
+        ) : (
+          <p className="muted">Memuat konfigurasi AI…</p>
+        )}
+        {aiTest && (
+          <p className={aiTest.ok ? "ai-note ok" : "ai-note warn"} role="status">
+            {aiTest.ok
+              ? `Koneksi router ok · ${aiTest.modelCount ?? 0} model terdaftar · model teks ${aiTest.textModelPresent === null ? "belum diisi" : aiTest.textModelPresent ? "ditemukan" : "TIDAK ditemukan"} · model TTS ${aiTest.ttsModelPresent === null ? "belum diisi" : aiTest.ttsModelPresent ? "ditemukan" : "TIDAK ditemukan"}.`
+              : `Tes koneksi gagal: ${aiTest.error || "tidak diketahui"}`}
+          </p>
+        )}
+      </div>
       {visible.length ? (
         <div className="table-wrap">
           <table className="table">
@@ -121,13 +168,24 @@ export function AdminList() {
   );
 }
 
+const AI_STATUS_LABEL: Record<string, string> = {
+  idle: "Belum jalan", generating: "Sedang dibuat…", ready: "Siap", error: "Gagal", manual: "Manual (AI belum terkonfigurasi)",
+};
+const RESEARCH_LABEL: Record<string, string> = {
+  idle: "Belum riset", searching: "Sedang riset…", ready: "Sumber siap", error: "Riset gagal",
+  skipped: "Tanpa riset search", thin: "Sumber tipis",
+};
+
 export function AdminOrder({ id }: { id: string }) {
-  const { user, orders, claim, fail, fallbackLink, fetchPackage } = useStore();
+  const { user, orders, refresh, claim, fail, fallbackLink, fetchPackage, aiGenerate, aiResearch, aiSave, aiTts } = useStore();
   const toast = useToast();
   const [pkg, setPkg] = useState("");
   const [link, setLink] = useState("");
   const [busy, setBusy] = useState(false);
+  const [draft, setDraft] = useState("");
   const o = orders.find((x) => x.id === id);
+  const ai = o?.ai;
+  const aiBusy = ai?.status === "generating" || ai?.research.status === "searching" || ai?.ttsStatus === "generating";
 
   useEffect(() => {
     if (user?.isAdmin && o?.status === "diproses") {
@@ -135,8 +193,19 @@ export function AdminOrder({ id }: { id: string }) {
         if (r.ok && r.package) setPkg(r.package);
       });
     }
+    // Paket ikut berubah saat narator/TTS selesai, jadi ambil ulang.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, o?.status, user?.isAdmin]);
+  }, [id, o?.status, o?.ai?.updatedAt, o?.ai?.ttsStatus, user?.isAdmin]);
+
+  useEffect(() => {
+    if (ai?.narrator) setDraft(ai.narrator);
+  }, [ai?.narrator]);
+
+  useEffect(() => {
+    if (!aiBusy) return;
+    const t = setInterval(() => { refresh(); }, 4000);
+    return () => clearInterval(t);
+  }, [aiBusy, refresh]);
 
   if (!user) {
     navigate("/login");
@@ -250,6 +319,104 @@ export function AdminOrder({ id }: { id: string }) {
 
       {o.status === "diproses" && (
         <div style={{ marginTop: 56, display: "grid", gap: 40 }}>
+          {ai && (
+            <div className="panel ai-panel">
+              <div className="ai-config-head">
+                <div>
+                  <span className="eyebrow">AI internal</span>
+                  <h2 className="h3" style={{ margin: "6px 0 0" }}>Riset &amp; narator</h2>
+                </div>
+                <span className="badge processing">{AI_STATUS_LABEL[ai.status] || ai.status}</span>
+              </div>
+
+              <p className="muted" style={{ marginTop: 14 }}>
+                Riset: <b>{RESEARCH_LABEL[ai.research.status] || ai.research.status}</b>
+                {ai.research.query ? <> · query “{ai.research.query}”</> : null}
+                {" · "}percobaan riset {ai.researchAttempts}/{ai.maxAttempts}, narator {ai.attempts}/{ai.maxAttempts}
+                {o.voType === "tts" ? <>, TTS {ai.ttsAttempts}/{ai.maxAttempts} ({AI_STATUS_LABEL[ai.ttsStatus] || ai.ttsStatus})</> : null}
+              </p>
+              {(ai.research.status === "skipped" || ai.research.status === "error" || ai.research.status === "thin") && (
+                <p className="ai-note warn" role="status">
+                  {ai.research.status === "skipped" && "Tanpa riset search — narator hanya dari topik user, dilarang mengarang fakta. Isi SEARCH_API_KEY di env server untuk riset otomatis."}
+                  {ai.research.status === "error" && `Riset search gagal (${ai.research.error || "tidak diketahui"}). Narator tetap dibuat hanya dari topik user tanpa mengarang fakta.`}
+                  {ai.research.status === "thin" && "Hasil riset tipis (kurang dari 2 sumber). Cek narator ekstra hati-hati sebelum dipakai."}
+                </p>
+              )}
+              {ai.error && <p className="ai-note warn" role="status">{ai.error}</p>}
+              {ai.ttsError && <p className="ai-note warn" role="status">TTS: {ai.ttsError}</p>}
+
+              {ai.research.sources.length > 0 && (
+                <div className="ai-sources">
+                  <b>Sumber riset ({ai.research.sources.length})</b>
+                  <ol>
+                    {ai.research.sources.map((src) => (
+                      <li key={src.url}>
+                        <a className="link" href={src.url} target="_blank" rel="noopener noreferrer">{src.title}</a>
+                        <span className="muted"> — {src.snippet}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
+
+              <div className="field" style={{ marginTop: 18 }}>
+                <label htmlFor="ai-narrator">
+                  Narator final {draft.trim() ? `· ${draft.trim().split(/\s+/).length} kata` : ""}
+                </label>
+                <textarea
+                  id="ai-narrator"
+                  className="textarea"
+                  rows={7}
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  placeholder={ai.status === "generating" || ai.research.status === "searching" ? "AI sedang riset/menulis narator…" : "Narator hasil AI muncul di sini, bisa diedit manual."}
+                  disabled={ai.status === "generating"}
+                />
+              </div>
+
+              <div className="ai-actions">
+                <button
+                  type="button" className="btn btn-sm btn-noico"
+                  disabled={busy || aiBusy || ai.attempts >= ai.maxAttempts}
+                  onClick={() => run(() => aiGenerate(o.id), "Generate narator dimulai, status diperbarui otomatis.")}
+                >
+                  {ai.attempts > 0 ? `Regenerate narator (sisa ${ai.maxAttempts - ai.attempts})` : "Generate narator"}
+                </button>
+                <button
+                  type="button" className="btn btn-sm btn-ghost btn-noico"
+                  disabled={busy || aiBusy || ai.researchAttempts >= ai.maxAttempts}
+                  onClick={() => run(() => aiResearch(o.id), "Riset ulang dimulai. Setelah sumber siap, regenerate narator.")}
+                >
+                  Riset ulang (sisa {ai.maxAttempts - ai.researchAttempts})
+                </button>
+                <button
+                  type="button" className="btn btn-sm btn-ghost btn-noico"
+                  disabled={busy || aiBusy || !draft.trim() || draft.trim() === ai.narrator.trim()}
+                  onClick={() => run(() => aiSave(o.id, draft), "Narator tersimpan, paket master prompt ikut berubah.")}
+                >
+                  Simpan narator
+                </button>
+                {o.voType === "tts" && (
+                  <button
+                    type="button" className="btn btn-sm btn-ink btn-noico"
+                    disabled={busy || aiBusy || !ai.narrator.trim() || ai.ttsAttempts >= ai.maxAttempts}
+                    onClick={() => run(() => aiTts(o.id), "TTS server dimulai, status diperbarui otomatis.")}
+                  >
+                    Buat TTS server (sisa {ai.maxAttempts - ai.ttsAttempts})
+                  </button>
+                )}
+              </div>
+
+              {o.voType === "tts" && ai.ttsStatus === "ready" && ai.ttsFile && (
+                <div style={{ marginTop: 18 }}>
+                  <p className="muted" style={{ marginBottom: 8 }}>
+                    Audio TTS siap{ai.ttsDurationEstSec ? ` · durasi estimasi ±${ai.ttsDurationEstSec} detik` : ""} · ikut terkirim di paket master prompt.
+                  </p>
+                  <audio controls preload="metadata" src={`/admin/vo-ai/${o.id}?v=${ai.updatedAt || 0}`} style={{ width: "100%" }} />
+                </div>
+              )}
+            </div>
+          )}
           <div>
             <h2 className="h3" style={{ marginBottom: 10 }}>
               Paket master prompt
