@@ -676,6 +676,7 @@ function publicOrder(o) {
     ratio: o.ratio, voType: o.voType, voFileName: o.voFile || '', notes: o.notes || '',
     status: o.status, createdAt: o.createdAt, claimedAt: o.claimedAt || null,
     doneAt: o.doneAt || null, refunded: !!o.refunded, creditCharged: o.creditCharged ?? o.ttsCharged ?? 0, hasResult: !!o.resultFile,
+    resultExpiresAt: o.resultFile ? resultExpiresAt(o) : null, resultExpired: !!o.resultExpiredAt,
     resultLink: o.resultLink || '', queuePosition: queuePosition(o),
     tokenExpires: o.status === 'diproses' ? (o.tokenExpires || null) : null,
   };
@@ -753,6 +754,32 @@ function claimOrder(o) {
     }
   }
 }
+// Masa simpan video hasil: 30 hari sejak selesai. Cleanup berkala hanya
+// menghapus file hasil order selesai yang melewati batas; riwayat order
+// tetap ada, order aktif/file lain/aset publik tidak disentuh.
+const RESULT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+function resultExpiresAt(o) {
+  if (!o || o.status !== 'selesai' || !o.doneAt) return null;
+  return o.doneAt + RESULT_RETENTION_MS;
+}
+function cleanupExpiredResults() {
+  const now = Date.now();
+  let removed = 0;
+  for (const o of db.orders) {
+    if (o.status !== 'selesai' || !o.resultFile) continue;
+    const expiresAt = resultExpiresAt(o);
+    if (!expiresAt || expiresAt > now) continue;
+    const file = path.join(RESULT_DIR, path.basename(o.resultFile));
+    try { if (fs.existsSync(file)) fs.unlinkSync(file); } catch {}
+    o.resultFile = null;
+    o.resultExpiredAt = now;
+    removed += 1;
+  }
+  if (removed) { saveDb(); console.log(`Retensi hasil: ${removed} file video melewati 30 hari dihapus.`); }
+  return removed;
+}
+cleanupExpiredResults();
+setInterval(cleanupExpiredResults, 6 * 60 * 60 * 1000).unref();
 markInterruptedAiJobs();
 function failOrder(o) {
   if (['menunggu', 'diproses'].includes(o.status)) {

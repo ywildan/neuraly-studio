@@ -99,6 +99,16 @@ export default function Dashboard() {
                     <span>VO {o.voType === "tts" ? "TTS server" : "sendiri"}</span>
                     {pos ? <span>antrean #{pos}</span> : null}
                   </div>
+                  {o.status === "selesai" && o.hasResult && o.resultExpiresAt && (
+                    <p className="muted" style={{ marginTop: 10, fontSize: 13 }}>
+                      File hasil tersimpan sampai {fmtTime(o.resultExpiresAt)} (masa simpan 30 hari). Unduh sebelum tanggal itu.
+                    </p>
+                  )}
+                  {o.status === "selesai" && o.resultExpired && (
+                    <p className="muted" style={{ marginTop: 10, fontSize: 13 }}>
+                      File hasil sudah dihapus dari server setelah masa simpan 30 hari. Riwayat order tetap tersimpan.
+                    </p>
+                  )}
                   {o.status === "selesai" && o.hasResult && (
                     <video
                       className={`row-video ${o.ratio === "16:9" ? "r169" : o.ratio === "1:1" ? "r11" : ""}`}

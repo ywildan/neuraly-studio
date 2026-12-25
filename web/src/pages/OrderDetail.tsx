@@ -145,6 +145,16 @@ export default function OrderDetail({ id }: { id: string }) {
               {o.hasResult && videoError && (
                 <p className="muted" style={{ marginTop: 14 }}>Preview tidak bisa dimuat di browser ini. Gunakan tombol Unduh MP4 di bawah.</p>
               )}
+              {o.hasResult && o.resultExpiresAt && (
+                <p className="muted" style={{ marginTop: 16 }}>
+                  File hasil tersimpan sampai {fmtTime(o.resultExpiresAt)} (masa simpan 30 hari). Unduh sebelum tanggal itu.
+                </p>
+              )}
+              {o.resultExpired && (
+                <p className="muted" style={{ marginTop: 16 }}>
+                  File hasil sudah dihapus dari server setelah masa simpan 30 hari, jadi preview dan unduhan tidak lagi tersedia. Riwayat order tetap tersimpan.
+                </p>
+              )}
               {o.hasResult ? (
                 <a className="btn btn-block btn-halo" style={{ marginTop: 26 }} href={`/orders/${o.id}/download`}>
                   <Go>Unduh MP4</Go>

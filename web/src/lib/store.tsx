@@ -77,6 +77,8 @@ export interface Order {
   doneAt?: number;
   refunded?: boolean;
   hasResult?: boolean;
+  resultExpiresAt?: number | null;
+  resultExpired?: boolean;
   resultLink?: string;
   queuePosition?: number | null;
   tokenExpires?: number | null;
