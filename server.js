@@ -777,7 +777,7 @@ function expirePayments() {
   }
   if (changed) saveDb();
 }
-function publicPayment(pay) {
+function publicPayment(pay, admin) {
   return {
     id: pay.id, username: pay.username, quantity: pay.quantity, credits: pay.credits,
     baseAmount: pay.baseAmount, uniqueCode: pay.uniqueCode, totalAmount: pay.totalAmount,
@@ -785,6 +785,7 @@ function publicPayment(pay) {
     status: pay.status, createdAt: pay.createdAt, expiresAt: pay.expiresAt,
     hasProof: !!pay.proofFile, proofUploadedAt: pay.proofUploadedAt || null,
     reviewedBy: pay.reviewedBy || '', reviewedAt: pay.reviewedAt || null, rejectReason: pay.rejectReason || '',
+    ...(admin ? { analysis: pay.analysis || null } : {}),
   };
 }
 function detectProofType(buf) {
@@ -793,6 +794,102 @@ function detectProofType(buf) {
   if (buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return { ext: '.webp', type: 'image/webp' };
   if (buf.length >= 5 && buf.toString('ascii', 0, 5) === '%PDF-') return { ext: '.pdf', type: 'application/pdf' };
   return null;
+}
+
+function extractPdfText(buf) {
+  const zlib = require('zlib');
+  const raw = buf.toString('latin1');
+  let text = '';
+  const streamRe = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
+  let m;
+  while ((m = streamRe.exec(raw))) {
+    let chunk = Buffer.from(m[1], 'latin1');
+    try { chunk = zlib.inflateSync(chunk); } catch { /* stream tidak terkompresi */ }
+    const content = chunk.toString('latin1');
+    const tjRe = /\((?:\\.|[^\\)])*\)\s*Tj/g;
+    let t;
+    while ((t = tjRe.exec(content))) {
+      text += t[0].slice(1, t[0].lastIndexOf(')')).replace(/\\([()\\])/g, '$1').replace(/\\n/g, ' ') + '\n';
+    }
+    const tjArrRe = /\[((?:\((?:\\.|[^\\)])*\)|[^\]])*)\]\s*TJ/g;
+    while ((t = tjArrRe.exec(content))) {
+      const parts = t[1].match(/\((?:\\.|[^\\)])*\)/g) || [];
+      text += parts.map(x => x.slice(1, -1).replace(/\\([()\\])/g, '$1')).join('') + '\n';
+    }
+  }
+  return text.trim();
+}
+function ocrImageText(filePath) {
+  return new Promise(resolve => {
+    const { execFile } = require('child_process');
+    const candidates = [process.env.TESSERACT_BIN, path.join(process.env.HOME || '', '.local/bin/tesseract'), 'tesseract'].filter(Boolean);
+    const tryNext = i => {
+      if (i >= candidates.length) return resolve('');
+      execFile(candidates[i], [filePath, 'stdout', '-l', 'ind+eng', '--psm', '6'], { timeout: 20000, maxBuffer: 2 * 1024 * 1024 }, (err, stdout) => {
+        if (err && !stdout) return tryNext(i + 1);
+        resolve(String(stdout || '').trim());
+      });
+    };
+    tryNext(0);
+  });
+}
+function parseAmountsIdr(text) {
+  const amounts = new Set();
+  // Utamakan nominal berformat ribuan atau berawalan Rp agar tahun/nomor
+  // referensi tidak ikut terbaca sebagai nominal.
+  const re = /(?:rp\.?\s*)(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{2})?|\d{4,9})|(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{2})?)(?:\s*,-)?/gi;
+  let m;
+  while ((m = re.exec(text))) {
+    const raw = m[1] || m[2];
+    const n = parseInt(raw.replace(/[.,](\d{2})$/, '').replace(/[.,]/g, ''), 10);
+    if (Number.isFinite(n) && n >= 1000 && n <= 100000000) amounts.add(n);
+  }
+  if (!amounts.size) {
+    const plain = /\b(\d{4,7})\b/g;
+    while ((m = plain.exec(text))) {
+      const n = parseInt(m[1], 10);
+      if (n >= 1000 && !(n >= 2000 && n <= 2099)) amounts.add(n);
+    }
+  }
+  return [...amounts];
+}
+function parseProofDate(text) {
+  const months = { jan: 0, feb: 1, mar: 2, apr: 3, mei: 4, may: 4, jun: 5, jul: 6, agu: 7, ags: 7, aug: 7, sep: 8, okt: 9, oct: 9, nov: 10, des: 11, dec: 11 };
+  let m = /(\d{1,2})[\/\-.](\d{1,2})[\/\-.](20\d{2})/.exec(text);
+  if (m) return new Date(+m[3], +m[2] - 1, +m[1]).getTime();
+  m = /(\d{1,2})\s+(jan|feb|mar|apr|mei|may|jun|jul|agu|ags|aug|sep|okt|oct|nov|des|dec)[a-z]*\s+(20\d{2})/i.exec(text);
+  if (m) return new Date(+m[3], months[m[2].toLowerCase()], +m[1]).getTime();
+  return null;
+}
+async function analyzeProof(pay, buf, filePath) {
+  const proofHash = sha256(buf);
+  const duplicate = (db.payments || []).find(x => x.id !== pay.id && x.proofHash && x.proofHash === proofHash);
+  let text = '';
+  let method = 'tidak-terbaca';
+  if (pay.proofType === 'application/pdf') { text = extractPdfText(buf); method = text ? 'teks-pdf' : 'pdf-tanpa-teks'; }
+  else { text = await ocrImageText(filePath); method = text ? 'ocr-lokal' : 'ocr-tidak-tersedia'; }
+  const amounts = parseAmountsIdr(text);
+  const digitsOnly = text.replace(/\D/g, '');
+  const account = String(pay.accountNumber || '').replace(/\D/g, '');
+  const accountFound = account && digitsOnly.includes(account);
+  const accountTailFound = account.length >= 6 && digitsOnly.includes(account.slice(-6));
+  const dateFound = parseProofDate(text);
+  const refMatch = /(?:no\.?\s*(?:referensi|ref|transaksi|bukti)|reference|ref\.?)\s*[:#]?\s*([A-Za-z0-9\-]{6,40})/i.exec(text);
+  const amountState = amounts.includes(pay.totalAmount) ? 'hijau' : amounts.length ? 'merah' : 'kuning';
+  const accountState = accountFound ? 'hijau' : accountTailFound ? 'kuning' : text ? 'merah' : 'kuning';
+  const dateState = dateFound == null ? 'kuning' : dateFound >= pay.createdAt - 86400000 && dateFound <= pay.expiresAt + 86400000 ? 'hijau' : 'merah';
+  const status = duplicate ? 'dobel' : amountState === 'hijau' && accountState !== 'merah' ? 'match' : amountState === 'merah' || accountState === 'merah' ? 'beda' : 'tak-terbaca';
+  pay.proofHash = proofHash;
+  pay.analysis = {
+    status, method, analyzedAt: Date.now(),
+    amount: { state: amountState, expected: pay.totalAmount, found: amounts.slice(0, 8) },
+    account: { state: accountState, expectedTail: account.slice(-4), foundFull: !!accountFound, foundTail: !!accountTailFound },
+    date: { state: dateState, found: dateFound },
+    reference: refMatch ? refMatch[1] : '',
+    duplicateOf: duplicate ? duplicate.id : '',
+    textChars: text.length,
+  };
+  return pay.analysis;
 }
 // Buat order dari fields+files terparse. Mengembalikan order atau melempar {status,message}.
 function createOrder(user, fields, files, ip) {
@@ -1235,10 +1332,19 @@ const server = http.createServer(async (req, res) => {
       const ip = clientIp(req);
       if (!user.isAdmin && ip && !rateLimit('pay-ip:' + ip, 10, 60 * 60 * 1000)) return apiError(res, 429, 'Terlalu banyak tagihan dari jaringan ini. Coba lagi nanti.');
       const baseAmount = creditPriceIdr(quantity);
-      const usedTotals = new Set(db.payments.filter(x => x.status === 'menunggu').map(x => x.totalAmount));
+      // Alokasi deterministik anti-bentrok: total tidak boleh sama dengan tagihan
+      // menunggu mana pun, dan tidak dipakai ulang selama 72 jam sesudah tagihan
+      // lain selesai/ditolak/kedaluwarsa agar transfer terlambat tidak ambigu.
+      // Pemeriksaan + penyisipan berjalan sinkron dalam satu proses Node
+      // (tanpa await di antaranya), jadi tidak ada celah race antar-request.
+      const reuseCutoff = Date.now() - 72 * 60 * 60 * 1000;
+      const usedTotals = new Set(
+        db.payments
+          .filter(x => x.status === 'menunggu' || (x.reviewedAt || x.expiresAt || x.createdAt) > reuseCutoff)
+          .map(x => x.totalAmount),
+      );
       let uniqueCode = 0;
-      for (let i = 0; i < 200; i++) {
-        const candidate = 1 + crypto.randomInt(999);
+      for (let candidate = 1; candidate <= 999; candidate++) {
         if (!usedTotals.has(baseAmount + candidate)) { uniqueCode = candidate; break; }
       }
       if (!uniqueCode) return apiError(res, 503, 'Tagihan unik sedang penuh, coba lagi sebentar.');
@@ -1275,6 +1381,7 @@ const server = http.createServer(async (req, res) => {
       pay.proofFile = fileName;
       pay.proofType = detected.type;
       pay.proofUploadedAt = Date.now();
+      await analyzeProof(pay, f.data, path.join(PAYMENT_DIR, fileName));
       saveDb();
       return sendJson(res, 200, { ok: true, payment: publicPayment(pay) });
     }
@@ -1285,7 +1392,7 @@ const server = http.createServer(async (req, res) => {
       const status = url.searchParams.get('status') || '';
       let list = [...(db.payments || [])].sort((a, b) => b.createdAt - a.createdAt);
       if (['menunggu', 'disetujui', 'ditolak', 'kedaluwarsa'].includes(status)) list = list.filter(x => x.status === status);
-      return sendJson(res, 200, { ok: true, settings: paymentSettings(), paymentReady: paymentReady(), payments: list.slice(0, 100).map(publicPayment) });
+      return sendJson(res, 200, { ok: true, settings: paymentSettings(), paymentReady: paymentReady(), payments: list.slice(0, 100).map(x => publicPayment(x, true)) });
     }
     if (p === '/api/admin/payment-settings' && req.method === 'POST') {
       if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
@@ -1319,7 +1426,7 @@ const server = http.createServer(async (req, res) => {
       const pay = (db.payments || []).find(x => x.id === adminPayM[1]);
       if (!pay) return apiError(res, 404, 'Tagihan tidak ditemukan.');
       if (adminPayM[2] === 'approve') {
-        if (pay.status === 'disetujui') return sendJson(res, 200, { ok: true, payment: publicPayment(pay), already: true });
+        if (pay.status === 'disetujui') return sendJson(res, 200, { ok: true, payment: publicPayment(pay, true), already: true });
         if (pay.status !== 'menunggu') return apiError(res, 409, 'Tagihan ini sudah ditolak atau kedaluwarsa, tidak bisa disetujui.');
         if (!pay.proofFile) return apiError(res, 409, 'Bukti transfer belum diupload pengguna.');
         const target = db.users.find(x => x.username === pay.username);
@@ -1331,11 +1438,11 @@ const server = http.createServer(async (req, res) => {
         pay.creditedAt = Date.now();
         auditLog('payment_approve', pay.username, user.username, `${pay.id} disetujui: +${pay.credits} kredit, saldo ${target.credits}. Total transfer Rp${pay.totalAmount.toLocaleString('id-ID')}.`);
         saveDb();
-        return sendJson(res, 200, { ok: true, payment: publicPayment(pay) });
+        return sendJson(res, 200, { ok: true, payment: publicPayment(pay, true) });
       }
       const body = await readJson(req);
       const reason = String(body.reason || '').trim().slice(0, 300);
-      if (pay.status === 'ditolak') return sendJson(res, 200, { ok: true, payment: publicPayment(pay), already: true });
+      if (pay.status === 'ditolak') return sendJson(res, 200, { ok: true, payment: publicPayment(pay, true), already: true });
       if (pay.status !== 'menunggu') return apiError(res, 409, 'Tagihan ini sudah disetujui atau kedaluwarsa, tidak bisa ditolak.');
       if (!reason) return apiError(res, 400, 'Alasan penolakan wajib diisi.');
       pay.status = 'ditolak';
@@ -1344,7 +1451,7 @@ const server = http.createServer(async (req, res) => {
       pay.reviewedAt = Date.now();
       auditLog('payment_reject', pay.username, user.username, `${pay.id} ditolak. Alasan: ${reason}`);
       saveDb();
-      return sendJson(res, 200, { ok: true, payment: publicPayment(pay) });
+      return sendJson(res, 200, { ok: true, payment: publicPayment(pay, true) });
     }
     const apiAdminM = /^\/api\/admin\/orders\/(NS-\d+)\/(claim|fail|fallback|package|ai\/generate|ai\/research|ai\/save|ai\/tts|ai\/voice)$/.exec(p);
     if (apiAdminM) {

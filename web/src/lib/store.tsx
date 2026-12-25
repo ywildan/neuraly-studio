@@ -182,6 +182,17 @@ export interface Payment {
   reviewedBy?: string;
   reviewedAt?: number | null;
   rejectReason?: string;
+  analysis?: {
+    status: "match" | "beda" | "tak-terbaca" | "dobel";
+    method: string;
+    analyzedAt: number;
+    amount: { state: string; expected: number; found: number[] };
+    account: { state: string; expectedTail: string; foundFull: boolean; foundTail: boolean };
+    date: { state: string; found: number | null };
+    reference: string;
+    duplicateOf: string;
+    textChars: number;
+  } | null;
 }
 export interface PaymentSettings {
   bankName: string;

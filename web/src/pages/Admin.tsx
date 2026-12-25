@@ -372,6 +372,30 @@ function AdminPayments() {
                     {pay.status === "ditolak" && pay.rejectReason ? ` · ditolak: ${pay.rejectReason}` : ""}
                     {pay.reviewedBy ? ` · ditinjau ${pay.reviewedBy}` : ""}
                   </span>
+                  {pay.hasProof && pay.analysis && (
+                    <span className="pay-analysis">
+                      <i className={`pay-dot ${pay.analysis.status === "match" ? "green" : pay.analysis.status === "beda" || pay.analysis.status === "dobel" ? "red" : "yellow"}`} />
+                      <span>
+                        {pay.analysis.status === "match" && "Bukti cocok"}
+                        {pay.analysis.status === "beda" && "Bukti berbeda"}
+                        {pay.analysis.status === "dobel" && `Bukti dobel, sama persis dengan ${pay.analysis.duplicateOf}`}
+                        {pay.analysis.status === "tak-terbaca" && "Bukti belum terbaca mesin"}
+                        {" · nominal "}
+                        {pay.analysis.amount.state === "hijau"
+                          ? `cocok ${rupiahAdmin(pay.analysis.amount.expected)}`
+                          : pay.analysis.amount.found.length
+                            ? `terbaca ${pay.analysis.amount.found.map(rupiahAdmin).join(", ")}`
+                            : "tidak terbaca"}
+                        {" · rekening "}
+                        {pay.analysis.account.foundFull ? "cocok penuh" : pay.analysis.account.foundTail ? "akhir cocok" : "tidak ditemukan"}
+                        {" · tanggal "}
+                        {pay.analysis.date.found ? fmtTime(pay.analysis.date.found) : "tidak terbaca"}
+                        {pay.analysis.reference ? ` · ref ${pay.analysis.reference}` : ""}
+                        {` · ${pay.analysis.method}`}
+                        {" — penanda saja, keputusan tetap admin."}
+                      </span>
+                    </span>
+                  )}
                   {rejectId === pay.id && (
                     <span style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
                       <input

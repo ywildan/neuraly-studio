@@ -3367,3 +3367,9 @@ html[data-theme="dark"] .service-badge.off{background:#2d1212;color:#ff9c9c;bord
 .pay-settings .label{margin-bottom:0;min-height:20px;align-items:center}
 .pay-settings .input{height:54px;box-sizing:border-box}
 @media (max-width:720px){.pay-settings{gap:16px}}
+
+.pay-analysis{display:flex;gap:8px;align-items:flex-start;margin-top:6px;font-size:13px;color:var(--ink-2)}
+.pay-dot{flex:none;width:11px;height:11px;border-radius:50%;margin-top:3px}
+.pay-dot.green{background:#16a34a}
+.pay-dot.red{background:#dc2626}
+.pay-dot.yellow{background:#eab308}
