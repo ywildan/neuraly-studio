@@ -102,25 +102,29 @@ function PublicQueue() {
   return (
     <section className="section tight" id="antrean">
       <div className="wrap">
-        <Head kicker="Antrean">
-          Status order yang sedang berjalan
-        </Head>
-        <div className="public-queue">
-          <div style={{ marginBottom: 14 }}>
-            {data?.serviceOn === false ? <span className="service-badge off"><i />Layanan OFF · order baru ditutup, order berjalan tetap diproses</span> : <span className="service-badge on"><i />Layanan ON · menerima order baru</span>}
+        <div className="public-queue queue-card">
+          <div className="queue-head">
+            <div>
+              <span className="eyebrow">Antrean</span>
+              <h2 className="queue-title">
+                Status order yang sedang <em>berjalan.</em>
+              </h2>
+            </div>
+            {data?.serviceOn === false ? (
+              <span className="service-badge off"><i />Layanan OFF · order baru ditutup, order berjalan tetap diproses</span>
+            ) : (
+              <span className="service-badge on"><i />Layanan ON · menerima order baru</span>
+            )}
           </div>
-          <div className="queue-summary" aria-label="Ringkasan antrean">
-            <div><b>{data?.counts.menunggu ?? "…"}</b><span>Menunggu</span></div>
-            <div><b>{data?.counts.diproses ?? "…"}</b><span>Sedang diproses</span></div>
-            <div><b>{data?.counts.selesai ?? "…"}</b><span>Selesai</span></div>
-            <div className="queue-updated">Diperbarui tiap 10 detik</div>
+          <div className="queue-stats" aria-label="Ringkasan antrean">
+            <div className="queue-stat"><b>{data?.counts.menunggu ?? "…"}</b><span>Menunggu</span></div>
+            <div className="queue-stat"><b>{data?.counts.diproses ?? "…"}</b><span>Sedang diproses</span></div>
+            <div className="queue-stat"><b>{data?.counts.selesai ?? "…"}</b><span>Selesai</span></div>
           </div>
           {data?.requiresLogin ? (
-            <div className="queue-empty">
+            <div className="queue-empty queue-empty-row">
               <p>Daftar antrean hanya tampil untuk pengguna yang sudah masuk.</p>
-              <p style={{ marginTop: 16 }}>
-                <Link className="btn btn-noico queue-login-btn" to="/login">Masuk / daftar</Link>
-              </p>
+              <Link className="btn btn-noico queue-login-btn" to="/login">Masuk / daftar</Link>
             </div>
           ) : failed && !data ? (
             <p className="queue-empty">Antrean belum bisa dimuat. Coba lagi sebentar.</p>
@@ -144,6 +148,7 @@ function PublicQueue() {
               {!data && <p className="queue-empty">Memuat antrean…</p>}
             </div>
           )}
+          <div className="queue-foot">Diperbarui tiap 10 detik</div>
         </div>
       </div>
     </section>

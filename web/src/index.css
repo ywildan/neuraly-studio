@@ -3307,3 +3307,34 @@ html[data-theme="dark"] .service-banner{background:#2a2110;color:#f0d48a;border-
 .service-badge.off i{background:#d33;box-shadow:0 0 0 3px rgba(221,51,51,.16)}
 html[data-theme="dark"] .service-badge.on{background:#0f2a1c;color:#7fe0ab;border-color:#1d5c3a}
 html[data-theme="dark"] .service-badge.off{background:#2d1212;color:#ff9c9c;border-color:#6e2626}
+
+/* Kartu antrean Ink & Azure: header judul kiri + badge kanan di dalam kartu */
+.queue-card{background:linear-gradient(160deg,#fff 0%,#eef4ff 58%,#e2ecff 100%);color:var(--ink)}
+.queue-head{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;padding:28px 28px 20px}
+.queue-head .service-badge{flex:none;margin-top:6px}
+.queue-title{font-family:var(--display);font-weight:400;font-size:clamp(1.7rem,3.4vw,2.4rem);line-height:1.08;margin:8px 0 0;letter-spacing:-.01em}
+.queue-title em{font-style:italic;background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.queue-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:0 28px;border-top:1px solid var(--line-2);border-bottom:1px solid var(--line-2)}
+.queue-stat{display:grid;gap:4px;padding:20px 22px}
+.queue-stat + .queue-stat{border-left:1px solid var(--line-2)}
+.queue-stat b{font-family:var(--display);font-weight:400;font-size:2.3rem;line-height:1;color:var(--ink)}
+.queue-stat span{color:var(--mute);font-size:12px;letter-spacing:.08em;text-transform:uppercase}
+.queue-card .queue-empty{padding:20px 28px;text-align:left}
+.queue-empty-row{display:flex;align-items:center;justify-content:space-between;gap:18px}
+.queue-empty-row p{margin:0}
+.queue-empty-row .queue-login-btn{min-width:0;flex:none}
+.queue-card .queue-row{padding:18px 28px}
+.queue-foot{padding:0 28px 16px;text-align:right;color:var(--mute);font-size:11px}
+@media (max-width:720px){
+  .queue-head{flex-direction:column;gap:14px;padding:22px 20px 16px}
+  .queue-head .service-badge{margin-top:0;white-space:normal}
+  .queue-stats{margin:0 20px}
+  .queue-stat{padding:16px 12px}
+  .queue-stat b{font-size:1.7rem}
+  .queue-stat span{font-size:10.5px}
+  .queue-card .queue-empty{padding:18px 20px}
+  .queue-empty-row{flex-direction:column;align-items:stretch}
+  .queue-empty-row .queue-login-btn{width:100%;max-width:none}
+  .queue-card .queue-row{padding:16px 20px}
+  .queue-foot{padding:0 20px 14px}
+}
