@@ -30,6 +30,11 @@ const AI_API_KEY = process.env.AI_API_KEY || '';
 const AI_TEXT_MODEL = process.env.AI_TEXT_MODEL || '';
 const AI_TTS_MODEL = process.env.AI_TTS_MODEL || '';
 const AI_TTS_VOICE = process.env.AI_TTS_VOICE || '';
+// TTS boleh lewat router berbeda dari teks (mis. teks di penyedia lain,
+// TTS di router.neuraly.web.id). Kosong = ikut AI_BASE_URL/AI_API_KEY.
+const TTS_BASE_URL = (process.env.TTS_BASE_URL || AI_BASE_URL).replace(/\/+$/, '');
+const TTS_API_KEY = process.env.TTS_API_KEY || AI_API_KEY;
+const TTS_SEPARATE = !!(process.env.TTS_BASE_URL || process.env.TTS_API_KEY);
 // Adapter search bawaan berbentuk Tavily: POST {SEARCH_BASE_URL}/search.
 const SEARCH_BASE_URL = (process.env.SEARCH_BASE_URL || 'https://api.tavily.com').replace(/\/+$/, '');
 const SEARCH_API_KEY = process.env.SEARCH_API_KEY || '';
@@ -315,7 +320,7 @@ function ensureAi(o) {
 }
 function sanitizeAiError(err) {
   let msg = String((err && err.message) || err || 'Terjadi kesalahan.').replace(/\s+/g, ' ').trim();
-  for (const secret of [AI_API_KEY, SEARCH_API_KEY]) {
+  for (const secret of [AI_API_KEY, TTS_API_KEY, SEARCH_API_KEY]) {
     if (secret) msg = msg.split(secret).join('[redacted]');
   }
   return msg.slice(0, 300) || 'Terjadi kesalahan.';
@@ -324,11 +329,16 @@ function aiConfig() {
   const missing = [];
   if (!AI_API_KEY) missing.push('AI_API_KEY');
   if (!AI_TEXT_MODEL) missing.push('AI_TEXT_MODEL');
+  if (!TTS_API_KEY) missing.push('TTS_API_KEY');
   if (!AI_TTS_MODEL) missing.push('AI_TTS_MODEL');
   if (!AI_TTS_VOICE) missing.push('AI_TTS_VOICE');
   return {
     baseUrl: AI_BASE_URL, hasKey: !!AI_API_KEY,
     textModel: AI_TEXT_MODEL, ttsModel: AI_TTS_MODEL, voice: AI_TTS_VOICE,
+    tts: {
+      baseUrl: TTS_BASE_URL, hasKey: !!TTS_API_KEY, separate: TTS_SEPARATE,
+      configured: !!TTS_API_KEY && !!AI_TTS_MODEL && !!AI_TTS_VOICE,
+    },
     missing,
     search: { baseUrl: SEARCH_BASE_URL, hasKey: !!SEARCH_API_KEY, configured: !!SEARCH_API_KEY },
   };
@@ -341,7 +351,7 @@ function textAiMissing() {
 }
 function ttsAiMissing() {
   const m = [];
-  if (!AI_API_KEY) m.push('AI_API_KEY');
+  if (!TTS_API_KEY) m.push('TTS_API_KEY/AI_API_KEY');
   if (!AI_TTS_MODEL) m.push('AI_TTS_MODEL');
   if (!AI_TTS_VOICE) m.push('AI_TTS_VOICE');
   return m;
@@ -502,9 +512,9 @@ async function generateTts(o) {
     ai.ttsError = '';
     ai.updatedAt = Date.now();
     saveDb();
-    const res = await fetchWithTimeout(`${AI_BASE_URL}/audio/speech`, {
+    const res = await fetchWithTimeout(`${TTS_BASE_URL}/audio/speech`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AI_API_KEY}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TTS_API_KEY}` },
       body: JSON.stringify({ model: AI_TTS_MODEL, voice: AI_TTS_VOICE, input: ai.narrator, response_format: 'mp3' }),
     }, 120000);
     if (!res.ok) throw new Error(await readErrorSnippet(res));
@@ -835,22 +845,44 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/admin/ai/test' && req.method === 'POST') {
       if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
-      if (!AI_API_KEY) return sendJson(res, 200, { ok: false, error: 'AI_API_KEY belum diisi di env server.' });
-      try {
-        const r = await fetchWithTimeout(`${AI_BASE_URL}/models`, {
-          headers: { Authorization: `Bearer ${AI_API_KEY}` },
+      if (!AI_API_KEY && !TTS_API_KEY) return sendJson(res, 200, { ok: false, error: 'AI_API_KEY/TTS_API_KEY belum diisi di env server.' });
+      const fetchModelIds = async (baseUrl, key) => {
+        const r = await fetchWithTimeout(`${baseUrl}/models`, {
+          headers: { Authorization: `Bearer ${key}` },
         }, 30000);
-        if (!r.ok) return sendJson(res, 200, { ok: false, error: await readErrorSnippet(r) });
+        if (!r.ok) throw new Error(await readErrorSnippet(r));
         const data = await r.json().catch(() => null);
-        const ids = data && Array.isArray(data.data) ? data.data.map(m => m && m.id).filter(Boolean) : [];
-        return sendJson(res, 200, {
-          ok: true, modelCount: ids.length,
-          textModelPresent: AI_TEXT_MODEL ? ids.includes(AI_TEXT_MODEL) : null,
-          ttsModelPresent: AI_TTS_MODEL ? ids.includes(AI_TTS_MODEL) : null,
-        });
-      } catch (err) {
-        return sendJson(res, 200, { ok: false, error: sanitizeAiError(err) });
+        return data && Array.isArray(data.data) ? data.data.map(m => m && m.id).filter(Boolean) : [];
+      };
+      const result = { ok: true, modelCount: null, textModelPresent: null, ttsModelPresent: null, tts: null };
+      const errors = [];
+      let textIds = null;
+      if (AI_API_KEY) {
+        try {
+          textIds = await fetchModelIds(AI_BASE_URL, AI_API_KEY);
+          result.modelCount = textIds.length;
+          result.textModelPresent = AI_TEXT_MODEL ? textIds.includes(AI_TEXT_MODEL) : null;
+        } catch (err) { errors.push(`Router teks: ${sanitizeAiError(err)}`); }
+      } else errors.push('Router teks: AI_API_KEY belum diisi di env server.');
+      if (!TTS_SEPARATE && textIds) {
+        result.ttsModelPresent = AI_TTS_MODEL ? textIds.includes(AI_TTS_MODEL) : null;
+        result.tts = { ok: true, separate: false, modelCount: textIds.length, ttsModelPresent: result.ttsModelPresent };
+      } else if (TTS_API_KEY) {
+        try {
+          const ttsIds = await fetchModelIds(TTS_BASE_URL, TTS_API_KEY);
+          result.ttsModelPresent = AI_TTS_MODEL ? ttsIds.includes(AI_TTS_MODEL) : null;
+          result.tts = { ok: true, separate: TTS_SEPARATE, modelCount: ttsIds.length, ttsModelPresent: result.ttsModelPresent };
+        } catch (err) {
+          result.tts = { ok: false, separate: TTS_SEPARATE, error: sanitizeAiError(err) };
+          errors.push(`Router TTS: ${sanitizeAiError(err)}`);
+        }
+      } else {
+        result.tts = { ok: false, separate: TTS_SEPARATE, error: 'TTS_API_KEY/AI_API_KEY belum diisi di env server.' };
+        errors.push('Router TTS: TTS_API_KEY/AI_API_KEY belum diisi di env server.');
       }
+      result.ok = errors.length === 0;
+      if (errors.length) result.error = errors.join(' ');
+      return sendJson(res, 200, result);
     }
     if ((p === '/api/auth/login' || p === '/api/auth/register') && req.method === 'POST') {
       return apiError(res, 410, 'Masuk dan daftar sekarang memakai Google.');

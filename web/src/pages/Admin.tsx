@@ -96,9 +96,11 @@ export function AdminList() {
         </div>
         {aiConfig ? (
           <dl className="ai-config-grid">
-            <div><dt>Router</dt><dd className="mono">{aiConfig.baseUrl}</dd></div>
-            <div><dt>API key router</dt><dd>{aiConfig.hasKey ? "Terisi" : "Belum diisi (AI_API_KEY)"}</dd></div>
+            <div><dt>Router teks</dt><dd className="mono">{aiConfig.baseUrl}</dd></div>
+            <div><dt>API key teks</dt><dd>{aiConfig.hasKey ? "Terisi" : "Belum diisi (AI_API_KEY)"}</dd></div>
             <div><dt>Model teks</dt><dd>{aiConfig.textModel || "Belum diisi (AI_TEXT_MODEL)"}</dd></div>
+            <div><dt>Router TTS</dt><dd className="mono">{aiConfig.tts.baseUrl}{aiConfig.tts.separate ? "" : " (ikut router teks)"}</dd></div>
+            <div><dt>API key TTS</dt><dd>{aiConfig.tts.hasKey ? (aiConfig.tts.separate ? "Terisi (TTS_API_KEY)" : "Ikut API key teks") : "Belum diisi (TTS_API_KEY)"}</dd></div>
             <div><dt>Model TTS · suara</dt><dd>{aiConfig.ttsModel ? `${aiConfig.ttsModel} · ${aiConfig.voice || "suara belum diisi"}` : "Belum diisi (AI_TTS_MODEL / AI_TTS_VOICE)"}</dd></div>
             <div><dt>Riset search</dt><dd>{aiConfig.search.configured ? `Terkonfigurasi · ${aiConfig.search.baseUrl}` : `Belum terkonfigurasi (SEARCH_API_KEY) · ${aiConfig.search.baseUrl}`}</dd></div>
           </dl>
@@ -108,7 +110,7 @@ export function AdminList() {
         {aiTest && (
           <p className={aiTest.ok ? "ai-note ok" : "ai-note warn"} role="status">
             {aiTest.ok
-              ? `Koneksi router ok · ${aiTest.modelCount ?? 0} model terdaftar · model teks ${aiTest.textModelPresent === null ? "belum diisi" : aiTest.textModelPresent ? "ditemukan" : "TIDAK ditemukan"} · model TTS ${aiTest.ttsModelPresent === null ? "belum diisi" : aiTest.ttsModelPresent ? "ditemukan" : "TIDAK ditemukan"}.`
+              ? `Koneksi router teks ok · ${aiTest.modelCount ?? 0} model terdaftar · model teks ${aiTest.textModelPresent === null || aiTest.textModelPresent === undefined ? "belum diisi" : aiTest.textModelPresent ? "ditemukan" : "TIDAK ditemukan"} · router TTS ${aiTest.tts?.separate ? "terpisah" : "ikut router teks"} ok${aiTest.tts?.modelCount !== undefined ? ` · ${aiTest.tts.modelCount} model terdaftar` : ""} · model TTS ${aiTest.ttsModelPresent === null || aiTest.ttsModelPresent === undefined ? "belum diisi" : aiTest.ttsModelPresent ? "ditemukan" : "TIDAK ditemukan"}.`
               : `Tes koneksi gagal: ${aiTest.error || "tidak diketahui"}`}
           </p>
         )}

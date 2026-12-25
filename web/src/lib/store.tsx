@@ -47,6 +47,7 @@ export interface AiConfig {
   ttsModel: string;
   voice: string;
   missing: string[];
+  tts: { baseUrl: string; hasKey: boolean; separate: boolean; configured: boolean };
   search: { baseUrl: string; hasKey: boolean; configured: boolean };
 }
 export interface AiTestResult {
@@ -55,6 +56,7 @@ export interface AiTestResult {
   modelCount?: number;
   textModelPresent?: boolean | null;
   ttsModelPresent?: boolean | null;
+  tts?: { ok: boolean; separate: boolean; modelCount?: number; ttsModelPresent?: boolean | null; error?: string } | null;
 }
 export interface Order {
   id: string;
