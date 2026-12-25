@@ -200,6 +200,54 @@ function Template() {
   );
 }
 
+
+/* ───────── contoh hasil ───────── */
+function ResultPreview() {
+  return (
+    <section className="section tight" id="contoh-hasil">
+      <div className="wrap">
+        <Head kicker="Hasil nyata">Contoh hasil template Ink &amp; Azure</Head>
+        <Reveal className="result-preview">
+          <div>
+            <div className="tags">
+              <span className="tag solid">Ink &amp; Azure</span>
+              <span className="tag">9:16 · 58 detik</span>
+            </div>
+            <p className="lead" style={{ marginTop: 16 }}>
+              Ini video hasil order sungguhan dengan template Ink &amp; Azure, bukan mockup. Tekan play untuk melihat gerak kartunya dan
+              mendengar voice-over-nya dari awal sampai akhir.
+            </p>
+            <ul className="specs">
+              <li>
+                <small>Template</small>Ink &amp; Azure
+              </li>
+              <li>
+                <small>Rasio</small>9:16 · 1080×1920
+              </li>
+              <li>
+                <small>Durasi</small>58 detik
+              </li>
+              <li>
+                <small>Hasil order</small>MP4 siap unduh
+              </li>
+            </ul>
+          </div>
+          <figure className="result-phone">
+            <video
+              src="/assets/ink-azure-preview.mp4"
+              poster="/assets/ink-azure-poster.jpg"
+              controls
+              preload="metadata"
+              playsInline
+            />
+            <figcaption>Hasil nyata template Ink &amp; Azure. Preview diperkecil, file hasil order tetap 1080×1920.</figcaption>
+          </figure>
+        </Reveal>
+      </div>
+    </section>
+  );
+}
+
 /* ───────── fitur ───────── */
 function Features() {
   const items: [string, ReactNode][] = [
@@ -372,6 +420,7 @@ export default function Landing() {
       <Hero />
       <PublicQueue />
       <Template />
+      <ResultPreview />
       <Features />
       <Pricing />
       <Faq />

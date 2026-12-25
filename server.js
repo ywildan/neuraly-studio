@@ -768,6 +768,7 @@ function failOrder(o) {
   }
 }
 
+const publicAssetCache = {};
 // ---------- routes ----------
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -780,6 +781,33 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'public, max-age=3600' });
         return fs.createReadStream(cssFile).pipe(res);
       }
+    }
+    // aset publik contoh hasil template (salinan teroptimasi, bukan file order privat)
+    const publicAsset = {
+      '/assets/ink-azure-preview.mp4': ['ink-azure-preview.mp4', 'video/mp4'],
+      '/assets/ink-azure-poster.jpg': ['ink-azure-poster.jpg', 'image/jpeg'],
+    }[p];
+    if (publicAsset && req.method === 'GET') {
+      // Aset disimpan sebagai .b64 di repo (snapshot push teks) dan di-decode
+      // sekali lalu di-cache di memori.
+      if (!publicAssetCache[publicAsset[0]]) {
+        const b64File = path.join(__dirname, 'public', 'assets', publicAsset[0] + '.b64');
+        if (!fs.existsSync(b64File)) return sendJson(res, 404, { ok: false, error: 'Aset tidak ditemukan.' });
+        publicAssetCache[publicAsset[0]] = Buffer.from(fs.readFileSync(b64File, 'utf8'), 'base64');
+      }
+      const assetBuf = publicAssetCache[publicAsset[0]];
+      const size = assetBuf.length;
+      const headers = { 'Content-Type': publicAsset[1], 'Cache-Control': 'public, max-age=86400', 'Accept-Ranges': 'bytes' };
+      const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ''));
+      if (range && (range[1] || range[2])) {
+        let start = range[1] ? parseInt(range[1], 10) : Math.max(0, size - parseInt(range[2], 10));
+        let end = range[1] && range[2] ? Math.min(parseInt(range[2], 10), size - 1) : size - 1;
+        if (start > end || start >= size) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); return res.end(); }
+        res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
+        return res.end(assetBuf.subarray(start, end + 1));
+      }
+      res.writeHead(200, { ...headers, 'Content-Length': size });
+      return res.end(assetBuf);
     }
     // health
     if (p === '/hooks/github' && req.method === 'POST') {
