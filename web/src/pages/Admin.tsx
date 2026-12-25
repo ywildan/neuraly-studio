@@ -415,6 +415,12 @@ export function AdminOrder({ id }: { id: string }) {
                     Audio TTS siap{ai.ttsDurationEstSec ? ` · durasi estimasi ±${ai.ttsDurationEstSec} detik` : ""} · ikut terkirim di paket master prompt.
                   </p>
                   <audio controls preload="metadata" src={`/admin/vo-ai/${o.id}?v=${ai.updatedAt || 0}`} style={{ width: "100%" }} />
+                  {ai.ttsLink && (
+                    <p className="muted" style={{ marginTop: 8, wordBreak: "break-all" }}>
+                      Link VO untuk Arena (sudah ter-attach di paket master prompt):{" "}
+                      <a href={ai.ttsLink} target="_blank" rel="noreferrer" className="mono">{ai.ttsLink}</a>
+                    </p>
+                  )}
                 </div>
               )}
             </div>

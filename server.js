@@ -306,7 +306,7 @@ function defaultAi() {
     status: 'idle', narrator: '', attempts: 0, error: '', updatedAt: null,
     research: { status: 'idle', query: '', sources: [], error: '', updatedAt: null },
     researchAttempts: 0,
-    ttsStatus: 'idle', ttsAttempts: 0, ttsError: '', ttsFile: null, ttsDurationEstSec: null,
+    ttsStatus: 'idle', ttsAttempts: 0, ttsError: '', ttsFile: null, ttsDurationEstSec: null, ttsLinkToken: null,
   };
 }
 function ensureAi(o) {
@@ -527,6 +527,7 @@ async function generateTts(o) {
     fs.writeFileSync(path.join(VO_DIR, fileName), buf);
     const words = ai.narrator.trim().split(/\s+/).filter(Boolean).length;
     ai.ttsFile = fileName;
+    ai.ttsLinkToken = crypto.randomBytes(24).toString('hex');
     ai.ttsDurationEstSec = Math.max(1, Math.round(words / 2.5));
     ai.ttsStatus = 'ready';
     ai.ttsError = '';
@@ -571,6 +572,18 @@ function markInterruptedAiJobs() {
   }
   if (changed) saveDb();
 }
+// Link VO TTS langsung untuk Arena: token acak per file TTS, tidak ikut
+// kedaluwarsa/terpakainya token upload hasil. Regenerate TTS merotasi token.
+function ensureTtsLinkToken(o) {
+  const ai = ensureAi(o);
+  if (!ai.ttsFile) return null;
+  if (!ai.ttsLinkToken) { ai.ttsLinkToken = crypto.randomBytes(24).toString('hex'); saveDb(); }
+  return ai.ttsLinkToken;
+}
+function ttsLinkUrl(o, base) {
+  const token = ensureTtsLinkToken(o);
+  return token ? `${base || PUBLIC_BASE_URL}/vo/${o.id}/${token}.mp3` : null;
+}
 function publicAi(o) {
   const ai = ensureAi(o);
   return {
@@ -584,6 +597,7 @@ function publicAi(o) {
     },
     ttsStatus: ai.ttsStatus, ttsAttempts: ai.ttsAttempts || 0, ttsError: ai.ttsError || '',
     ttsFile: ai.ttsFile || null, ttsDurationEstSec: ai.ttsDurationEstSec || null,
+    ttsLink: ai.ttsFile ? ttsLinkUrl(o) : null,
   };
 }
 
@@ -599,7 +613,7 @@ function masterPromptPackage(req, order) {
     voLine = `Voice-over: file audio dari user, unduh di ${base}/api/orders/${order.id}/vo?token=${order.uploadToken}` +
       (narrator ? `\nNarator final di bawah adalah panduan urutan scene/headline mengikuti audio user; jangan ganti audionya.` : '');
   } else if (ai.ttsFile) {
-    voLine = `Voice-over: audio TTS server sudah dibuat, unduh di ${base}/api/orders/${order.id}/vo?token=${order.uploadToken}` +
+    voLine = `Voice-over: audio TTS server sudah dibuat, unduh langsung di ${ttsLinkUrl(order, base)}` +
       (ai.ttsDurationEstSec ? ` (durasi estimasi ±${ai.ttsDurationEstSec} detik)` : '') +
       `. Pakai audio itu apa adanya, sesuaikan durasi video mengikuti audio.`;
   } else if (narrator) {
@@ -971,7 +985,7 @@ const server = http.createServer(async (req, res) => {
       return res.end();
     }
     // SPA React (hasil build singlefile) untuk semua GET halaman
-    if (req.method === 'GET' && !p.startsWith('/api/') && !/^\/orders\/NS-\d+\/download$/.test(p) && !/^\/admin\/vo(-ai)?\/NS-\d+$/.test(p)) {
+    if (req.method === 'GET' && !p.startsWith('/api/') && !/^\/orders\/NS-\d+\/download$/.test(p) && !/^\/admin\/vo(-ai)?\/NS-\d+$/.test(p) && !/^\/vo\/NS-\d+\//.test(p)) {
       const appFile = path.join(__dirname, 'public', 'app.html');
       if (fs.existsSync(appFile)) {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
@@ -1238,6 +1252,18 @@ const server = http.createServer(async (req, res) => {
     }
 
     // ---------- API hasil render (token sekali pakai per order) ----------
+    const voLinkM = /^\/vo\/(NS-\d+)\/([a-f0-9]{48})\.mp3$/.exec(p);
+    if (voLinkM && req.method === 'GET') {
+      const o = db.orders.find(x => x.id === voLinkM[1]);
+      const ai = o && o.ai;
+      if (!o || !ai || !ai.ttsFile || !ai.ttsLinkToken || ai.ttsLinkToken !== voLinkM[2]) {
+        return sendJson(res, 404, { ok: false, error: 'VO tidak ditemukan' });
+      }
+      const file = path.join(VO_DIR, path.basename(ai.ttsFile));
+      if (!fs.existsSync(file)) return sendJson(res, 404, { ok: false, error: 'VO tidak ditemukan' });
+      res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Disposition': `inline; filename="${o.id}-vo.mp3"`, 'Content-Length': fs.statSync(file).size });
+      return fs.createReadStream(file).pipe(res);
+    }
     const apiVoM = /^\/api\/orders\/(NS-\d+)\/vo$/.exec(p);
     if (apiVoM && req.method === 'GET') {
       const o = db.orders.find(x => x.id === apiVoM[1]);

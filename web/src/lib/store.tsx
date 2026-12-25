@@ -38,6 +38,7 @@ export interface AiState {
   ttsAttempts: number;
   ttsError: string;
   ttsFile: string | null;
+  ttsLink: string | null;
   ttsDurationEstSec: number | null;
 }
 export interface AiConfig {
