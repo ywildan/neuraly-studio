@@ -3361,3 +3361,9 @@ html[data-theme="dark"] .service-badge.off{background:#2d1212;color:#ff9c9c;bord
   .pay-settings{grid-template-columns:1fr}
   .pay-proof .btn{width:100%;justify-content:center}
 }
+/* Form rekening simetris: label sejajar, input sama tinggi (field pertama tidak lebih tinggi) */
+.pay-settings{align-items:start}
+.pay-settings .field{margin-top:0;display:grid;align-content:start;gap:9px}
+.pay-settings .label{margin-bottom:0;min-height:20px;align-items:center}
+.pay-settings .input{height:54px;box-sizing:border-box}
+@media (max-width:720px){.pay-settings{gap:16px}}
