@@ -17,8 +17,8 @@ function Hero() {
             Ide jadi video. Kamu <em>santai.</em>
           </h1>
           <p className="lead" style={{ marginTop: 28 }}>
-            Kirim topik atau naskah, pilih template dan rasio, lalu pilih suaranya: upload voice-over sendiri atau naskah dibacakan TTS
-            server. Video yang selesai bisa diunduh sebagai MP4 dari dashboard.
+            Kirim topik atau naskah, pilih template dan rasio, lalu pilih suaranya: voice-over sendiri total {VIDEO_COST} kredit, atau TTS
+            server total {VIDEO_COST + TTS_COST} kredit. Video yang selesai bisa diunduh sebagai MP4 dari dashboard.
           </p>
           <div className="hero-cta" style={{ marginTop: 36 }}>
             {user && !serviceOn ? (
@@ -466,9 +466,13 @@ function Cta() {
       <div className="wrap">
         <Reveal className="cta">
           <div style={{ position: "relative" }}>
-            <h2 className="h2" style={{ maxWidth: "18ch", fontSize: "clamp(2.2rem,4.6vw,3.6rem)", marginBottom: 30 }}>
+            <h2 className="h2" style={{ maxWidth: "18ch", fontSize: "clamp(2.2rem,4.6vw,3.6rem)" }}>
               Coba order pertamamu
             </h2>
+            <p style={{ margin: "18px 0 30px", maxWidth: "46ch", fontSize: 17, opacity: 0.92 }}>
+              Akun baru dapat {START_CREDITS} kredit. Satu video {VIDEO_COST} kredit dengan voice-over sendiri, atau {VIDEO_COST + TTS_COST}{" "}
+              kredit dengan TTS server.
+            </p>
             {user && !serviceOn ? (
               <span className="btn btn-lg btn-noico btn-grey" aria-disabled="true">
                 <Go icon={false}>Buat order</Go>
