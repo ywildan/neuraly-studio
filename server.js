@@ -829,6 +829,8 @@ const server = http.createServer(async (req, res) => {
     const publicAsset = {
       '/assets/ink-azure-preview.mp4': ['ink-azure-preview.mp4', 'video/mp4'],
       '/assets/ink-azure-poster.jpg': ['ink-azure-poster.jpg', 'image/jpeg'],
+      '/assets/creative-suite-preview.mp4': ['creative-suite-preview.mp4', 'video/mp4'],
+      '/assets/creative-suite-poster.jpg': ['creative-suite-poster.jpg', 'image/jpeg'],
     }[p];
     if (publicAsset && req.method === 'GET') {
       // Aset disimpan sebagai .b64 di repo (snapshot push teks) dan di-decode

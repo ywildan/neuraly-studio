@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link, scrollToId } from "../lib/router";
 import { MAX_ACTIVE, START_CREDITS, STATUS_CLASS, STATUS_LABEL, TTS_COST, VIDEO_COST, useStore } from "../lib/store";
@@ -201,45 +201,114 @@ function Template() {
 
 
 /* ───────── contoh hasil ───────── */
+const RESULT_SLIDES = [
+  {
+    template: "Ink & Azure",
+    duration: "58 detik",
+    src: "/assets/ink-azure-preview.mp4",
+    poster: "/assets/ink-azure-poster.jpg",
+    lead: "Video hasil order sungguhan dengan template Ink & Azure, bukan mockup. Tekan play untuk melihat gerak kartunya dan mendengar voice-over-nya.",
+  },
+  {
+    template: "Creative Suite Reimagined",
+    duration: "68 detik",
+    src: "/assets/creative-suite-preview.mp4",
+    poster: "/assets/creative-suite-poster.jpg",
+    lead: "Video hasil order sungguhan dengan template Creative Suite Reimagined: editorial berani, warm canvas, coral, cobalt, dan acid lime. Tekan play untuk melihatnya bergerak.",
+  },
+];
+
 function ResultPreview() {
+  const [idx, setIdx] = useState(0);
+  const videoRefs = useRef<(HTMLVideoElement | null)[]>([]);
+  const touchX = useRef<number | null>(null);
+  const slide = RESULT_SLIDES[idx];
+
+  const go = (n: number) => {
+    videoRefs.current[idx]?.pause();
+    setIdx(((n % RESULT_SLIDES.length) + RESULT_SLIDES.length) % RESULT_SLIDES.length);
+  };
+
   return (
     <section className="section tight" id="contoh-hasil">
       <div className="wrap">
-        <Head kicker="Hasil nyata">Contoh hasil template Ink &amp; Azure</Head>
+        <Head kicker="Hasil nyata">Contoh hasil template</Head>
         <Reveal className="result-preview">
           <div>
             <div className="tags">
-              <span className="tag solid">Ink &amp; Azure</span>
-              <span className="tag">9:16 · 58 detik</span>
+              <span className="tag solid">{slide.template}</span>
+              <span className="tag">9:16 · {slide.duration}</span>
             </div>
             <p className="lead" style={{ marginTop: 16 }}>
-              Ini video hasil order sungguhan dengan template Ink &amp; Azure, bukan mockup. Tekan play untuk melihat gerak kartunya dan
-              mendengar voice-over-nya dari awal sampai akhir.
+              {slide.lead}
             </p>
             <ul className="specs">
               <li>
-                <small>Template</small>Ink &amp; Azure
+                <small>Template</small>
+                {slide.template}
               </li>
               <li>
                 <small>Rasio</small>9:16 · 1080×1920
               </li>
               <li>
-                <small>Durasi</small>58 detik
+                <small>Durasi</small>
+                {slide.duration}
               </li>
               <li>
                 <small>Hasil order</small>MP4 siap unduh
               </li>
             </ul>
           </div>
-          <figure className="result-phone">
-            <video
-              src="/assets/ink-azure-preview.mp4"
-              poster="/assets/ink-azure-poster.jpg"
-              controls
-              preload="metadata"
-              playsInline
-            />
-            <figcaption>Hasil nyata template Ink &amp; Azure. Preview diperkecil, file hasil order tetap 1080×1920.</figcaption>
+          <figure
+            className="result-phone"
+            onTouchStart={(e) => {
+              touchX.current = e.touches[0].clientX;
+            }}
+            onTouchEnd={(e) => {
+              if (touchX.current === null) return;
+              const dx = e.changedTouches[0].clientX - touchX.current;
+              touchX.current = null;
+              if (Math.abs(dx) > 48) go(idx + (dx < 0 ? 1 : -1));
+            }}
+          >
+            {RESULT_SLIDES.map((s, i) => (
+              <video
+                key={s.src}
+                ref={(el) => {
+                  videoRefs.current[i] = el;
+                }}
+                src={s.src}
+                poster={s.poster}
+                controls={i === idx}
+                preload="metadata"
+                playsInline
+                hidden={i !== idx}
+                aria-label={`Contoh hasil template ${s.template}`}
+              />
+            ))}
+            <div className="result-nav">
+              <button type="button" aria-label="Contoh sebelumnya" onClick={() => go(idx - 1)}>
+                ←
+              </button>
+              <span className="result-dots">
+                {RESULT_SLIDES.map((s, i) => (
+                  <button
+                    key={s.src}
+                    type="button"
+                    aria-label={`Lihat contoh ${s.template}`}
+                    aria-current={i === idx}
+                    className={i === idx ? "on" : ""}
+                    onClick={() => go(i)}
+                  />
+                ))}
+              </span>
+              <button type="button" aria-label="Contoh berikutnya" onClick={() => go(idx + 1)}>
+                →
+              </button>
+            </div>
+            <figcaption>
+              Hasil nyata template {slide.template}. Preview diperkecil, file hasil order tetap 1080×1920.
+            </figcaption>
           </figure>
         </Reveal>
       </div>
