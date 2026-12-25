@@ -142,6 +142,13 @@ export interface AdminUser {
   orderCount: number;
   createdAt: number | null;
   lastLoginAt: number | null;
+  deviceFlag?: boolean;
+  deviceSharedWith?: string[];
+  freeCreditDenied?: boolean;
+  deviceClaimAt?: number | null;
+  signupIpHash?: string;
+  lastIpHash?: string;
+  sameIpWith?: string[];
 }
 export interface AuditEntry {
   at: number;

@@ -53,6 +53,7 @@ function loadDb() {
   catch { db = { users: [], orders: [], sessions: {}, seq: 1000 }; }
   if (!db.sessions) db.sessions = {};
   if (!Array.isArray(db.auditLog)) db.auditLog = [];
+  if (!Array.isArray(db.deviceClaims)) db.deviceClaims = [];
 }
 function saveDb() {
   const tmp = DB_FILE + '.tmp';
@@ -73,6 +74,11 @@ function adminUserView(u) {
     credits: u.credits, isAdmin: !!u.isAdmin, banned: !!u.banned,
     orderCount: db.orders.filter(o => o.username === u.username).length,
     createdAt: u.createdAt || null, lastLoginAt: u.lastLoginAt || null,
+    deviceFlag: !!u.deviceFlag, deviceSharedWith: u.deviceSharedWith || [],
+    freeCreditDenied: !!u.freeCreditDenied,
+    deviceClaimAt: (db.deviceClaims.find(c => c.username === u.username) || {}).at || null,
+    signupIpHash: u.signupIpHash || '', lastIpHash: u.lastIpHash || '',
+    sameIpWith: u.lastIpHash ? db.users.filter(x => x.username !== u.username && x.lastIpHash === u.lastIpHash).map(x => x.username) : [],
   };
 }
 // ---------- helpers ----------
@@ -133,12 +139,12 @@ function uniqueUsername(email) {
   while (findUser(name)) name = `${base.slice(0, 20)}.${i++}`;
   return name;
 }
-function upsertGoogleUser(profile) {
+function upsertGoogleUser(profile, startCredits) {
   const email = String(profile.email || '').trim().toLowerCase();
   let user = db.users.find(u => u.googleSub === profile.sub) || db.users.find(u => String(u.email || '').toLowerCase() === email);
   if (!user) {
     user = {
-      username: uniqueUsername(email), credits: START_CREDITS,
+      username: uniqueUsername(email), credits: startCredits === undefined ? START_CREDITS : startCredits,
       isAdmin: ADMIN_EMAILS.has(email), createdAt: Date.now(),
     };
     db.users.push(user);
@@ -170,6 +176,25 @@ function rateLimit(key, max, windowMs) {
 }
 const NEW_ACCOUNT_MS = 24 * 60 * 60 * 1000;
 const MAX_ACTIVE_NEW = 1;
+
+// Deteksi farming kredit gratis: cookie perangkat HttpOnly berisi ID acak,
+// server hanya menyimpan hash-nya. Akun lain di perangkat/browser yang sama
+// tidak mendapat kredit gratis dan ditandai untuk ditinjau manual (tidak ada
+// blokir otomatis). IP hanya sinyal pendukung (hash), bukan dasar penolakan.
+const ipHashOf = ip => sha256('ns-ip:' + String(ip || '')).slice(0, 16);
+function deviceDecision(cookieValue, isAdmin) {
+  if (isAdmin) return { grantFree: true, flag: false, sharedWith: [], claim: null };
+  const hash = cookieValue ? sha256(String(cookieValue)) : null;
+  const claim = hash ? db.deviceClaims.find(c => c.hash === hash) : null;
+  if (claim) return { grantFree: false, flag: true, sharedWith: [claim.username], claim };
+  return { grantFree: true, flag: false, sharedWith: [], claim: null };
+}
+function recordDeviceClaim(cookieValue, username, ip) {
+  const hash = sha256(String(cookieValue));
+  if (!db.deviceClaims.some(c => c.hash === hash)) {
+    db.deviceClaims.push({ hash, username, at: Date.now(), ipHash: ipHashOf(ip) });
+  }
+}
 function readBody(req, limit) {
   return new Promise((resolve, reject) => {
     const chunks = []; let size = 0;
@@ -961,7 +986,35 @@ const server = http.createServer(async (req, res) => {
         const existingGoogle = db.users.find(u => u.googleSub === profile.sub) || db.users.find(u => String(u.email || '').toLowerCase() === String(profile.email || '').trim().toLowerCase());
         if (!existingGoogle && !rateLimit('signup-ip:' + clientIp(req), 3, 60 * 60 * 1000)) return redirect(res, '/login?auth_error=rate_limited');
         if (!existingGoogle && !rateLimit('signup-day:' + clientIp(req), 10, 24 * 60 * 60 * 1000)) return redirect(res, '/login?auth_error=rate_limited');
-        const googleUser = upsertGoogleUser(profile);
+        const isAdminEmail = ADMIN_EMAILS.has(String(profile.email || '').trim().toLowerCase());
+        const deviceCookie = cookies.ns_device || '';
+        const decision = deviceDecision(deviceCookie, isAdminEmail);
+        // Akun baru di perangkat yang sudah pernah klaim: masuk tanpa kredit gratis.
+        const startCredits = !existingGoogle && !decision.grantFree ? 0 : undefined;
+        const googleUser = upsertGoogleUser(profile, startCredits);
+        const ipH = ipHashOf(clientIp(req));
+        googleUser.lastIpHash = ipH;
+        if (!existingGoogle) googleUser.signupIpHash = ipH;
+        if (!isAdminEmail) {
+          if (!existingGoogle && !decision.grantFree) {
+            googleUser.deviceFlag = true;
+            googleUser.freeCreditDenied = true;
+            googleUser.deviceSharedWith = decision.sharedWith;
+          } else if (existingGoogle && decision.flag && !decision.sharedWith.includes(googleUser.username)) {
+            googleUser.deviceFlag = true;
+            googleUser.deviceSharedWith = [...new Set([...(googleUser.deviceSharedWith || []), ...decision.sharedWith])];
+          }
+          // Klaim pertama perangkat ini: pasang cookie ID acak bila belum ada,
+          // atau catat cookie yang sudah ada bila belum pernah tercatat.
+          if (!deviceCookie) {
+            const fresh = crypto.randomBytes(32).toString('hex');
+            appendCookie(res, `ns_device=${fresh}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${365 * 24 * 3600}${cookieSecure}`);
+            recordDeviceClaim(fresh, googleUser.username, clientIp(req));
+          } else if (!decision.claim) {
+            recordDeviceClaim(deviceCookie, googleUser.username, clientIp(req));
+          }
+        }
+        saveDb();
         if (googleUser.banned) return redirect(res, '/login?auth_error=banned');
         createSession(res, googleUser.username);
         return redirect(res, googleUser.isAdmin ? '/admin' : '/dashboard');

@@ -190,6 +190,7 @@ function AdminUsers() {
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState("");
   const [forms, setForms] = useState<Record<string, { amount: string; reason: string }>>({});
+  const [detail, setDetail] = useState("");
 
   const load = async (query: string) => {
     const [u, a] = await Promise.all([adminUsers(query), adminAudit()]);
@@ -262,6 +263,7 @@ function AdminUsers() {
                 <b>{u.name || u.username}</b>
                 {u.isAdmin && <span className="badge">Admin</span>}
                 {u.banned && <span className="badge st-gagal">Diblokir</span>}
+                {u.deviceFlag && <span className="badge st-diproses">Perangkat sama</span>}
                 <span className="muted">{u.email || u.username}</span>
                 <span className="muted">
                   Saldo <b>{u.credits} kredit</b> · {u.orderCount} order
@@ -286,6 +288,9 @@ function AdminUsers() {
                 <button type="button" className="btn btn-sm btn-ink btn-noico" disabled={busy === u.username} onClick={() => addCredit(u)}>
                   Tambah kredit
                 </button>
+                <button type="button" className="btn btn-sm btn-ghost btn-noico" onClick={() => setDetail(detail === u.username ? "" : u.username)}>
+                  {detail === u.username ? "Tutup rincian" : "Rincian"}
+                </button>
                 <button
                   type="button"
                   className="btn btn-sm btn-ghost btn-noico"
@@ -296,6 +301,28 @@ function AdminUsers() {
                   {u.banned ? "Cabut blokir" : "Blokir"}
                 </button>
               </div>
+              {detail === u.username && (
+                <div className="admin-user-detail muted">
+                  {u.deviceFlag ? (
+                    <p>
+                      Alasan tanda: perangkat/browser ini sudah pernah dipakai akun lain untuk klaim kredit gratis
+                      {u.freeCreditDenied ? ", jadi akun ini masuk tanpa kredit gratis" : ""}. Akun berbagi perangkat:{" "}
+                      <b>{(u.deviceSharedWith || []).join(", ") || "-"}</b>. Tanda ini hanya untuk ditinjau manual, tidak ada blokir otomatis.
+                    </p>
+                  ) : (
+                    <p>Tidak ada tanda perangkat sama untuk akun ini.</p>
+                  )}
+                  <p>
+                    Klaim perangkat pertama: {u.deviceClaimAt ? fmtTime(u.deviceClaimAt) : "-"} · Bergabung:{" "}
+                    {u.createdAt ? fmtTime(u.createdAt) : "-"} · Login terakhir: {u.lastLoginAt ? fmtTime(u.lastLoginAt) : "-"}
+                  </p>
+                  <p>
+                    Saldo {u.credits} kredit · {u.orderCount} order · IP hash daftar {u.signupIpHash || "-"} · IP hash terakhir{" "}
+                    {u.lastIpHash || "-"}
+                    {u.sameIpWith && u.sameIpWith.length ? ` · IP sama dengan: ${u.sameIpWith.join(", ")} (sinyal saja, IP bisa berbagi wajar)` : ""}
+                  </p>
+                </div>
+              )}
             </article>
           ))}
         </div>
