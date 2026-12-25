@@ -33,7 +33,7 @@ export default function BuyCredit() {
 
   return (
     <Page>
-      <div className="page-head">
+      <div className="page-head buy-head">
         <div>
           <span className="eyebrow">Beli kredit</span>
           <h1>
@@ -84,14 +84,6 @@ export default function BuyCredit() {
           </div>
         </div>
 
-        <div className="buy-quick" aria-label="Pilihan cepat quantity">
-          {[1, 2, 5, 10].map((n) => (
-            <button key={n} type="button" className={qty === n ? "on" : ""} onClick={() => setQty(n)}>
-              {n} quantity · {n * CREDITS_PER_QTY} kredit
-              {n % DISCOUNT_QTY === 0 && <span className="buy-badge">Diskon</span>}
-            </button>
-          ))}
-        </div>
 
         <dl className="buy-summary">
           <div>

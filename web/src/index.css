@@ -2417,6 +2417,12 @@ button {
   text-transform: uppercase;
 }
 
+
+html { scroll-padding-top: 96px; }
+.section[id] { scroll-margin-top: 96px; }
+@media (max-width: 720px) {
+  .buy-head { padding-top: 36px; }
+}
 .buy-panel { padding: 28px; margin: 30px 0 22px; }
 .buy-qty-row {
   display: flex;
@@ -2458,22 +2464,6 @@ button {
 }
 .qty-stepper input::-webkit-outer-spin-button,
 .qty-stepper input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
-.buy-quick { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
-.buy-quick button {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 42px;
-  padding: 0 16px;
-  border: 1px solid var(--line-2);
-  border-radius: 999px;
-  background: var(--paper);
-  color: var(--ink);
-  font: inherit;
-  font-size: 14px;
-  cursor: pointer;
-}
-.buy-quick button.on { border-color: var(--blue-600); box-shadow: 0 0 0 2px var(--blue-600) inset; }
 .buy-summary { margin: 24px 0 0; display: grid; gap: 0; }
 .buy-summary > div {
   display: flex;
