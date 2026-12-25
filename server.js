@@ -1167,7 +1167,28 @@ const server = http.createServer(async (req, res) => {
       if (!order.resultFile) return errorPage(res, user, 404, 'Hasil belum tersedia.');
       const file = path.join(RESULT_DIR, order.resultFile);
       if (!fs.existsSync(file)) return errorPage(res, user, 404, 'File hasil tidak ditemukan di server.');
-      res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Disposition': `attachment; filename="${order.id}.mp4"`, 'Content-Length': fs.statSync(file).size });
+      const size = fs.statSync(file).size;
+      // ?inline=1 untuk preview pemutar di dashboard/detail (tetap pemilik/admin,
+      // bukan link publik); Range didukung supaya preload metadata + seek jalan.
+      const inline = url.searchParams.get('inline') === '1';
+      const headers = {
+        'Content-Type': 'video/mp4',
+        'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${order.id}.mp4"`,
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'private, no-store',
+      };
+      const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ''));
+      if (range && (range[1] || range[2])) {
+        let start = range[1] ? parseInt(range[1], 10) : Math.max(0, size - parseInt(range[2], 10));
+        let end = range[1] && range[2] ? Math.min(parseInt(range[2], 10), size - 1) : size - 1;
+        if (start > end || start >= size) {
+          res.writeHead(416, { 'Content-Range': `bytes */${size}` });
+          return res.end();
+        }
+        res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
+        return fs.createReadStream(file, { start, end }).pipe(res);
+      }
+      res.writeHead(200, { ...headers, 'Content-Length': size });
       return fs.createReadStream(file).pipe(res);
     }
 

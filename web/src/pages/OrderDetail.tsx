@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link, navigate } from "../lib/router";
 import { STATUS_CLASS, STATUS_LABEL, TEMPLATE_LABEL, TTS_COST, VIDEO_COST, fmtTime, useStore } from "../lib/store";
 import { BackArrow, Go, ICONS, Icon, PlayIcon } from "../components/ui";
@@ -13,6 +14,7 @@ export default function OrderDetail({ id }: { id: string }) {
   const o = orders.find((x) => x.id === id);
   if (!o || (o.username !== user.username && !user.isAdmin)) return <NotFound code="404" text="Order tidak ditemukan." />;
 
+  const [videoError, setVideoError] = useState(false);
   const pos = queuePosition(o);
   const failed = o.status === "gagal";
   const steps = [
@@ -120,15 +122,29 @@ export default function OrderDetail({ id }: { id: string }) {
           )}
           {o.status === "selesai" && (
             <div className="panel" style={{ textAlign: "center" }}>
-              <div className={`preview ${rcls}`}>
-                <div className="hd">
-                  {o.topic.split(" ").slice(0, 3).join(" ")}
-                  <span style={{ color: "var(--blue-500)" }}>…</span>
+              {o.hasResult && !videoError ? (
+                <video
+                  className={`preview preview-video ${rcls}`}
+                  src={`/orders/${o.id}/download?inline=1#t=0.1`}
+                  controls
+                  preload="metadata"
+                  playsInline
+                  onError={() => setVideoError(true)}
+                />
+              ) : (
+                <div className={`preview ${rcls}`}>
+                  <div className="hd">
+                    {o.topic.split(" ").slice(0, 3).join(" ")}
+                    <span style={{ color: "var(--blue-500)" }}>…</span>
+                  </div>
+                  <div className="play">
+                    <PlayIcon />
+                  </div>
                 </div>
-                <div className="play">
-                  <PlayIcon />
-                </div>
-              </div>
+              )}
+              {o.hasResult && videoError && (
+                <p className="muted" style={{ marginTop: 14 }}>Preview tidak bisa dimuat di browser ini. Gunakan tombol Unduh MP4 di bawah.</p>
+              )}
               {o.hasResult ? (
                 <a className="btn btn-block btn-halo" style={{ marginTop: 26 }} href={`/orders/${o.id}/download`}>
                   <Go>Unduh MP4</Go>
