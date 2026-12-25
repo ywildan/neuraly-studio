@@ -31,7 +31,7 @@ const SECTIONS: { title: string; body: string[] }[] = [
         " kredit dan order TTS server total " +
         (VIDEO_COST + TTS_COST) +
         " kredit. Kredit terpotong saat order dibuat dan saldo yang tidak cukup membuat order ditolak tanpa potongan.",
-      "Kredit tambahan dapat dibeli seharga Rp10.000 per 10 kredit dengan pilihan paket 10, 20, 50, dan 100 kredit melalui formulir pembelian di halaman Beli Kredit. Isi email yang sama dengan akun Neuraly Studio dan bukti pembayaran yang benar; kredit ditambahkan setelah pembayaran terverifikasi. Kesalahan email atau bukti pembayaran dapat membuat kredit tertunda atau masuk ke akun yang salah, jadi periksa sebelum mengirim.",
+      "Kredit tambahan dapat dibeli melalui formulir pembelian di halaman Beli Kredit dengan pilihan paket 10 kredit Rp10.000, 20 kredit Rp20.000, 50 kredit Rp40.000, dan 100 kredit Rp75.000. Isi email yang sama dengan akun Neuraly Studio dan bukti pembayaran yang benar; kredit ditambahkan setelah pembayaran terverifikasi. Kesalahan email atau bukti pembayaran dapat membuat kredit tertunda atau masuk ke akun yang salah, jadi periksa sebelum mengirim.",
       "Kredit adalah satuan pemakaian di dalam layanan, bukan uang, tidak dapat diuangkan, dipindahkan ke akun lain, atau ditukar di luar layanan ini. Kredit yang sudah masuk ke akun tidak dapat dikembalikan menjadi uang. Harga kredit dan biaya per order dapat berubah; perubahan tidak berlaku surut untuk order yang sudah dibuat dan pembelian yang sudah terverifikasi.",
     ],
   },

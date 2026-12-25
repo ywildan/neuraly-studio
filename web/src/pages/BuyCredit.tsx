@@ -4,14 +4,19 @@ import { TTS_COST, VIDEO_COST, useStore } from "../lib/store";
 import { Go } from "../components/ui";
 import { Page } from "../components/Layout";
 
-const PACKAGES = [10, 20, 50, 100];
-const PRICE_PER_10 = 10000;
+const PACKAGES: { credits: number; price: number; badge?: string }[] = [
+  { credits: 10, price: 10000 },
+  { credits: 20, price: 20000 },
+  { credits: 50, price: 40000, badge: "Diskon" },
+  { credits: 100, price: 75000, badge: "Paling hemat" },
+];
 
 const rupiah = (n: number) => "Rp" + n.toLocaleString("id-ID");
 
 export default function BuyCredit() {
   const { user, buyCreditFormUrl } = useStore();
   const [selected, setSelected] = useState(10);
+  const selectedPack = PACKAGES.find((p) => p.credits === selected) || PACKAGES[0];
 
   return (
     <Page>
@@ -31,25 +36,29 @@ export default function BuyCredit() {
       </div>
 
       <p className="lead" style={{ maxWidth: "62ch" }}>
-        Harga kredit <b>{rupiah(PRICE_PER_10)} per 10 kredit</b>. Satu video {VIDEO_COST} kredit, TTS server tambah{" "}
+        Harga kredit mulai <b>{rupiah(10000)} per 10 kredit</b>, paket 50 kredit diskon jadi <b>{rupiah(40000)}</b>. Satu video {VIDEO_COST} kredit, TTS server tambah{" "}
         {TTS_COST} kredit. Pilih paket di bawah, lalu isi formulir pembelian. Kredit masuk ke akunmu setelah pembayaran
         terverifikasi.
       </p>
 
       <div className="buy-grid" role="radiogroup" aria-label="Pilihan paket kredit">
-        {PACKAGES.map((n) => (
+        {PACKAGES.map((pack) => (
           <button
-            key={n}
+            key={pack.credits}
             type="button"
             role="radio"
-            aria-checked={selected === n}
-            className={`buy-pack ${selected === n ? "on" : ""}`}
-            onClick={() => setSelected(n)}
+            aria-checked={selected === pack.credits}
+            className={`buy-pack ${selected === pack.credits ? "on" : ""}`}
+            onClick={() => setSelected(pack.credits)}
           >
-            <b>{n} kredit</b>
-            <span className="buy-price">{rupiah((n / 10) * PRICE_PER_10)}</span>
+            <b>
+              {pack.credits} kredit
+              {pack.badge && <span className="buy-badge">{pack.badge}</span>}
+            </b>
+            <span className="buy-price">{rupiah(pack.price)}</span>
             <span className="muted">
-              {n / VIDEO_COST} video VO sendiri · {Math.floor(n / (VIDEO_COST + TTS_COST))} video TTS server
+              {rupiah(Math.round(pack.price / pack.credits))} per kredit · {pack.credits / VIDEO_COST} video VO
+              sendiri · {Math.floor(pack.credits / (VIDEO_COST + TTS_COST))} video TTS server
             </span>
           </button>
         ))}
@@ -74,7 +83,7 @@ export default function BuyCredit() {
           </li>
           <li>
             Buka formulir pembelian, isi email yang sama dengan akun Neuraly Studio, paket <b>{selected} kredit</b> (
-            {rupiah((selected / 10) * PRICE_PER_10)}), dan bukti pembayaran sesuai petunjuk di formulir.
+            {rupiah(selectedPack.price)}), dan bukti pembayaran sesuai petunjuk di formulir.
           </li>
           <li>Kredit ditambahkan ke saldo akunmu setelah pembayaran terverifikasi. Simpan bukti pembayaranmu.</li>
         </ol>
