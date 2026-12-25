@@ -35,16 +35,16 @@ export default function Dashboard() {
             Halo, <em>{user.username}.</em>
           </h1>
         </div>
-      <Link className="btn btn-lg btn-halo" to="/order/new">
-          <Go>Order baru</Go>
-        </Link>
+      {serviceOn ? (
+          <Link className="btn btn-lg btn-halo" to="/order/new">
+            <Go>Order baru</Go>
+          </Link>
+        ) : (
+          <span className="btn btn-lg btn-grey" aria-disabled="true">
+            <Go>Order baru</Go>
+          </span>
+        )}
       </div>
-      {!serviceOn && (
-        <div style={{ marginBottom: 14 }}>
-          <span className="service-badge off"><i />Layanan OFF · order baru ditutup, order berjalan tetap diproses</span>
-        </div>
-      )}
-      {!serviceOn && <div className="service-banner" role="status"><b>Layanan sedang tutup sementara.</b> Order baru belum bisa dibuat; order yang sudah berjalan tetap diproses dan hasil yang selesai tetap bisa diunduh.</div>}
 
       <section className="balance-grid">
         <div className="balance">
@@ -116,10 +116,7 @@ export default function Dashboard() {
                     </p>
                   )}
                 </div>
-                <span style={{ display: "inline-flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                  <span className={`badge ${STATUS_CLASS[o.status]}`}>{STATUS_LABEL[o.status]}</span>
-                  {(o.status === "menunggu" || o.status === "diproses") && (!serviceOn && <span className="service-badge off"><i />Layanan OFF · order baru ditutup, order berjalan tetap diproses</span>)}
-                </span>
+                <span className={`badge ${STATUS_CLASS[o.status]}`}>{STATUS_LABEL[o.status]}</span>
                 <div className="acts">
                   {o.status === "selesai" && o.hasResult && (
                     <a className="btn btn-sm" href={`/orders/${o.id}/download`}>

@@ -11,11 +11,6 @@ function Hero() {
   const { user, serviceOn } = useStore();
   return (
     <section className="hero">
-      {!serviceOn && (
-        <div className="wrap" style={{ paddingTop: 18 }}>
-          <div className="service-banner" role="status"><b>Layanan sedang tutup sementara.</b> Order baru belum bisa dibuat; order yang sudah berjalan tetap diproses dan hasil yang selesai tetap bisa diunduh.</div>
-        </div>
-      )}
       <div className="wrap hero-inner">
         <div>
           <h1 className="display">
@@ -26,9 +21,15 @@ function Hero() {
             server total {VIDEO_COST + TTS_COST} kredit. Video yang selesai bisa diunduh sebagai MP4 dari dashboard.
           </p>
           <div className="hero-cta" style={{ marginTop: 36 }}>
-            <Link className="btn btn-lg btn-noico" to={user ? "/order/new" : "/login"}>
-              <Go icon={false}>{user ? "Buat order" : `Daftar & dapat ${START_CREDITS} kredit`}</Go>
-            </Link>
+            {user && !serviceOn ? (
+              <span className="btn btn-lg btn-noico btn-grey" aria-disabled="true">
+                <Go icon={false}>Buat order</Go>
+              </span>
+            ) : (
+              <Link className="btn btn-lg btn-noico" to={user ? "/order/new" : "/login"}>
+                <Go icon={false}>{user ? "Buat order" : `Daftar & dapat ${START_CREDITS} kredit`}</Go>
+              </Link>
+            )}
             <button className="btn btn-lg btn-ghost btn-noico" onClick={() => scrollToId("template")}>
               Lihat template
             </button>
@@ -110,9 +111,6 @@ function PublicQueue() {
                 Status order yang sedang <em>berjalan.</em>
               </h2>
             </div>
-            {data?.serviceOn === false && (
-              <span className="service-badge off"><i />Layanan OFF · order baru ditutup, order berjalan tetap diproses</span>
-            )}
           </div>
           <div className="queue-stats" aria-label="Ringkasan antrean">
             <div className="queue-stat"><b>{data?.counts.menunggu ?? "…"}</b><span>Menunggu</span></div>

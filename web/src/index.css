@@ -3338,3 +3338,5 @@ html[data-theme="dark"] .service-badge.off{background:#2d1212;color:#ff9c9c;bord
   .queue-card .queue-row{padding:16px 20px}
   .queue-foot{padding:0 20px 14px}
 }
+
+.btn-grey{background:#c9ced6!important;color:#5b6577!important;box-shadow:none!important;cursor:not-allowed;pointer-events:none}

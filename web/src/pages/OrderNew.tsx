@@ -145,7 +145,6 @@ export default function OrderNew() {
           </h1>
         </div>
       </div>
-      {!serviceOn && <div className="service-banner" role="status"><b>Layanan sedang tutup sementara.</b> Order baru belum bisa dibuat; order yang sudah berjalan tetap diproses dan hasil yang selesai tetap bisa diunduh.</div>}
 
       <form className="wizard" onSubmit={onFormSubmit}>
         <div className="wizard-card">
@@ -469,7 +468,7 @@ export default function OrderNew() {
               </button>
             ) : (
               <button key="wizard-submit" type="button" className="btn btn-noico wizard-btn" onClick={createOrderNow} disabled={after < 0 || busy || !serviceOn}>
-                <Go icon={false}>{busy ? "Mengirim…" : serviceOn ? "Buat order" : "Layanan sedang tutup"}</Go>
+                <Go icon={false}>{busy ? "Mengirim…" : "Buat order"}</Go>
               </button>
             )}
           </div>

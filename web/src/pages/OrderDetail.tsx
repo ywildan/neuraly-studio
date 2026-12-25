@@ -6,7 +6,7 @@ import { Page } from "../components/Layout";
 import NotFound from "./NotFound";
 
 export default function OrderDetail({ id }: { id: string }) {
-  const { user, orders, queuePosition, serviceOn } = useStore();
+  const { user, orders, queuePosition } = useStore();
   if (!user) {
     navigate("/login");
     return null;
@@ -46,10 +46,7 @@ export default function OrderDetail({ id }: { id: string }) {
           </Link>
           <h1 style={{ fontFamily: "var(--display)" }}>{o.id}</h1>
         </div>
-        <span style={{ display: "inline-flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-          <span className={`badge ${STATUS_CLASS[o.status]}`}>{STATUS_LABEL[o.status]}</span>
-          {(o.status === "menunggu" || o.status === "diproses") && (!serviceOn && <span className="service-badge off"><i />Layanan OFF · order baru ditutup, order berjalan tetap diproses</span>)}
-        </span>
+        <span className={`badge ${STATUS_CLASS[o.status]}`}>{STATUS_LABEL[o.status]}</span>
       </div>
 
       <div className="detail-grid">
