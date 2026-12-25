@@ -48,22 +48,17 @@ export default function BuyCredit() {
         )}
       </div>
 
-      <section className="buy-card">
-        <div className="buy-card-top">
-          <span className="buy-card-title">Kredit Neuraly Studio</span>
-          {discount > 0 && <span className="buy-card-badge">Diskon {rupiah(discount)}</span>}
+      <section className="price best buy-price-card">
+        <h3 className="h3">Beli kredit</h3>
+        <div className="amt">
+          {credits}
+          <small>kredit</small>
         </div>
-
-        <div className="buy-card-amount">
-          <b>{credits}</b>
-          <span>kredit</span>
-        </div>
-        <p className="buy-card-price">
+        <p className="muted buy-price-line">
           {discount > 0 && <s>{rupiah(normalPrice)}</s>}
-          <b>{rupiah(totalPrice)}</b>
-          <span>{rupiah(Math.round(totalPrice / credits))} per kredit</span>
+          <b>{rupiah(totalPrice)}</b> · {rupiah(Math.round(totalPrice / credits))} per kredit
+          {discount > 0 && <> · diskon {rupiah(discount)}</>}
         </p>
-
         <div className="buy-card-qty">
           <span>Quantity</span>
           <div className="qty-stepper">
@@ -85,8 +80,7 @@ export default function BuyCredit() {
             </button>
           </div>
         </div>
-
-        <ul className="buy-card-list">
+        <ul>
           <li>
             {qty} quantity × {CREDITS_PER_QTY} kredit
           </li>
@@ -94,21 +88,18 @@ export default function BuyCredit() {
             Setara {credits / VIDEO_COST} video VO sendiri · {Math.floor(credits / (VIDEO_COST + TTS_COST))} video TTS
             server
           </li>
-          <li>5 quantity (50 kredit) diskon jadi {rupiah(DISCOUNT_PRICE)}, berlaku tiap kelipatan 5</li>
+          <li>5 quantity (50 kredit) diskon jadi {rupiah(DISCOUNT_PRICE)}, tiap kelipatan 5</li>
         </ul>
-
         {buyCreditFormUrl ? (
           <a className="btn btn-lg btn-white btn-noico buy-card-cta" href={buyCreditFormUrl} target="_blank" rel="noreferrer">
-            <Go icon={false}>
-              Isi formulir pembelian · {rupiah(totalPrice)}
-            </Go>
+            <Go icon={false}>Isi formulir pembelian · {rupiah(totalPrice)}</Go>
           </a>
         ) : (
           <>
             <button type="button" className="btn btn-lg btn-white btn-noico buy-card-cta" disabled>
               Formulir pembelian belum tersedia
             </button>
-            <p className="buy-card-note">Pembelian sedang disiapkan. Harga ini berlaku begitu formulir dibuka.</p>
+            <p className="muted buy-card-note">Pembelian sedang disiapkan. Harga ini berlaku begitu formulir dibuka.</p>
           </>
         )}
       </section>
