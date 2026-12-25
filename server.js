@@ -692,7 +692,7 @@ function apiError(res, status, msg) { return sendJson(res, status, { ok: false, 
 // Buat order dari fields+files terparse. Mengembalikan order atau melempar {status,message}.
 function createOrder(user, fields, files) {
   const topic = String(fields.topic || '').trim();
-  const template = ['andalan', 'ink-azure', 'app', 'sendiri'].includes(fields.template) ? fields.template : 'andalan';
+  const template = ['andalan', 'ink-azure', 'sendiri'].includes(fields.template) ? fields.template : 'andalan';
   const templateDesc = String(fields.templateDesc || '').trim();
   const brandName = String(fields.brandName || '').trim().slice(0, 80);
   const brandHandle = String(fields.brandHandle || '').trim().slice(0, 40);
@@ -1162,7 +1162,6 @@ const server = http.createServer(async (req, res) => {
         <div class="field"><label>Template</label>
           <label class="radio"><input type="radio" name="template" value="andalan" checked><span><b>Creative Suite Reimagined: Bold Creative Editorial</b> <span class="badge b-selesai">andalan</span><br><span class="muted">Template editorial universal untuk kanal apa pun — nama kanal di video mengikuti kolom branding di bawah. Shorts 9:16 1080×1920 60FPS, 50 sampai 65 detik mengikuti VO, motion-design editorial 2D (mockup/kartu dummy bergerak mengikuti narasi, bukan slideshow/3D), headline display besar saja tanpa subtitle penuh & tanpa progress bar, 5 scene: hook → penjelasan inti → detail/spek/batas → syarat & risiko jujur → CTA subscribe.</span></span></label>
           <label class="radio"><input type="radio" name="template" value="ink-azure"><span><b>Ink &amp; Azure</b><br><span class="muted">Editorial biru-putih: ink navy, gradasi biru, headline serif aksen italic biru, kartu putih bersih. 50 sampai 65 detik mengikuti VO, 5 scene hook sampai CTA.</span></span></label>
-          <label class="radio"><input type="radio" name="template" value="app"><span><b>Template dari app</b><br><span class="muted">Pilihan template bawaan Neuraly Studio.</span></span></label>
           <label class="radio"><input type="radio" name="template" value="sendiri"><span><b>Template sendiri</b><br><span class="muted">Jelaskan gaya visual yang kamu mau di kolom bawah.</span></span></label>
         </div>
         <div class="field"><label>Deskripsi template sendiri (isi bila memilih template sendiri)</label>
@@ -1187,7 +1186,7 @@ const server = http.createServer(async (req, res) => {
       if (!user) return redirect(res, '/login');
       const { fields, files } = await parseForm(req, MAX_VO_BYTES + 1024 * 1024);
       const topic = String(fields.topic || '').trim();
-      const template = ['andalan', 'ink-azure', 'app', 'sendiri'].includes(fields.template) ? fields.template : 'andalan';
+      const template = ['andalan', 'ink-azure', 'sendiri'].includes(fields.template) ? fields.template : 'andalan';
       const templateDesc = String(fields.templateDesc || '').trim();
       const brandName = String(fields.brandName || '').trim().slice(0, 80);
       const brandHandle = String(fields.brandHandle || '').trim().slice(0, 40);

@@ -19,7 +19,6 @@ const TEMPLATES: { k: TemplateKey; t: string; d: string; badge?: boolean }[] = [
     t: "Creative Suite Reimagined: Bold Creative Editorial",
     d: "Editorial berani dengan palet ink, warm canvas, coral, cobalt, dan acid lime. Mockup dan kartu dummy bergerak mengikuti narasi.",
   },
-  { k: "app", t: "Template dari app", d: "Pilihan template bawaan Neuraly Studio." },
   { k: "sendiri", t: "Template sendiri", d: "Jelaskan gaya visual yang kamu mau di kolom bawah." },
 ];
 
