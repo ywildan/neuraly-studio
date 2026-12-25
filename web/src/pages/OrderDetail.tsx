@@ -48,7 +48,7 @@ export default function OrderDetail({ id }: { id: string }) {
         </div>
         <span style={{ display: "inline-flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           <span className={`badge ${STATUS_CLASS[o.status]}`}>{STATUS_LABEL[o.status]}</span>
-          {(o.status === "menunggu" || o.status === "diproses") && (serviceOn ? <span className="service-badge on"><i />Layanan ON · menerima order baru</span> : <span className="service-badge off"><i />Layanan OFF · order baru ditutup, order berjalan tetap diproses</span>)}
+          {(o.status === "menunggu" || o.status === "diproses") && (!serviceOn && <span className="service-badge off"><i />Layanan OFF · order baru ditutup, order berjalan tetap diproses</span>)}
         </span>
       </div>
 

@@ -110,10 +110,8 @@ function PublicQueue() {
                 Status order yang sedang <em>berjalan.</em>
               </h2>
             </div>
-            {data?.serviceOn === false ? (
+            {data?.serviceOn === false && (
               <span className="service-badge off"><i />Layanan OFF · order baru ditutup, order berjalan tetap diproses</span>
-            ) : (
-              <span className="service-badge on"><i />Layanan ON · menerima order baru</span>
             )}
           </div>
           <div className="queue-stats" aria-label="Ringkasan antrean">
