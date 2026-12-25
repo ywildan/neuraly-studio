@@ -2501,7 +2501,7 @@ html { scroll-padding-top: 96px; }
   .buy-price-card .qty-stepper button { flex: 1; }
   .buy-price-card .qty-stepper input { flex: 1; }
 }
-.buy-steps { padding: 28px; }
+.buy-steps { margin-top: 24px; padding: 28px; }
 .buy-steps ol { margin: 14px 0 22px; padding-left: 22px; line-height: 1.75; color: var(--ink-2); }
 .buy-steps .btn[disabled] { opacity: 0.55; cursor: not-allowed; }
 .admin-users { margin-top: 0; padding: 24px; }
@@ -3343,7 +3343,8 @@ html[data-theme="dark"] .service-badge.off{background:#2d1212;color:#ff9c9c;bord
 .link-grey{color:#9aa3b2!important;cursor:not-allowed;pointer-events:none}
 
 /* Pembayaran kredit */
-.pay-invoice{margin-top:22px}
+.pay-invoice{margin-top:24px}
+@media (max-width:640px){.buy-steps,.pay-invoice{margin-top:18px}}
 .pay-invoice-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:14px}
 .pay-copy-row{display:grid;grid-template-columns:150px 1fr auto;align-items:center;gap:14px;padding:12px 0;border-top:1px solid var(--line)}
 .pay-copy-row span{color:var(--mute);font-size:13px}
