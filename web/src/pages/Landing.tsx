@@ -102,10 +102,7 @@ function PublicQueue() {
   return (
     <section className="section tight" id="antrean">
       <div className="wrap">
-        <Head
-          kicker="Antrean"
-          lead="Angka antreannya tampil untuk semua. Daftar ordernya tampil setelah masuk, itu pun hanya ID, status, posisi, rasio, dan tipe suara. Topik, nama pemilik, brand, catatan, dan hasil video tidak ditampilkan."
-        >
+        <Head kicker="Antrean">
           Status order yang sedang berjalan
         </Head>
         <div className="public-queue">
