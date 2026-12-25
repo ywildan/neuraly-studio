@@ -3341,3 +3341,23 @@ html[data-theme="dark"] .service-badge.off{background:#2d1212;color:#ff9c9c;bord
 
 .btn-grey{background:#c9ced6!important;color:#5b6577!important;box-shadow:none!important;cursor:not-allowed;pointer-events:none}
 .link-grey{color:#9aa3b2!important;cursor:not-allowed;pointer-events:none}
+
+/* Pembayaran kredit */
+.pay-invoice{margin-top:22px}
+.pay-invoice-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:14px}
+.pay-copy-row{display:grid;grid-template-columns:150px 1fr auto;align-items:center;gap:14px;padding:12px 0;border-top:1px solid var(--line)}
+.pay-copy-row span{color:var(--mute);font-size:13px}
+.pay-copy-row b{font-size:16px;word-break:break-all}
+.pay-proof{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:16px}
+.pay-history{display:grid}
+.pay-row{display:flex;align-items:center;gap:14px;padding:14px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.pay-row:first-child{border-top:0}
+.pay-row>div{display:grid;gap:2px;flex:1;min-width:200px}
+.pay-row>div span{color:var(--mute);font-size:13px}
+.pay-settings{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:14px 0}
+@media (max-width:720px){
+  .pay-copy-row{grid-template-columns:1fr auto}
+  .pay-copy-row span{grid-column:1/-1}
+  .pay-settings{grid-template-columns:1fr}
+  .pay-proof .btn{width:100%;justify-content:center}
+}

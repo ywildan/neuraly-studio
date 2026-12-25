@@ -13,6 +13,7 @@ const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 const VO_DIR = path.join(UPLOAD_DIR, 'vo');
 const RESULT_DIR = path.join(UPLOAD_DIR, 'results');
+const PAYMENT_DIR = path.join(UPLOAD_DIR, 'payments');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || 'https://studio.neuraly.web.id').replace(/\/+$/, '');
 const BUY_CREDIT_FORM_URL = (() => { const v = String(process.env.BUY_CREDIT_FORM_URL || '').trim(); return /^https:\/\//.test(v) ? v : ''; })();
@@ -44,7 +45,7 @@ const MAX_RESULT_BYTES = 200 * 1024 * 1024;
 const MAX_VO_BYTES = 50 * 1024 * 1024;
 const TOKEN_TTL_MS = 6 * 60 * 60 * 1000;
 
-for (const d of [DATA_DIR, UPLOAD_DIR, VO_DIR, RESULT_DIR]) fs.mkdirSync(d, { recursive: true });
+for (const d of [DATA_DIR, UPLOAD_DIR, VO_DIR, RESULT_DIR, PAYMENT_DIR]) fs.mkdirSync(d, { recursive: true });
 
 // ---------- DB ----------
 let db;
@@ -757,6 +758,42 @@ async function readJson(req) {
   try { return JSON.parse(buf.toString('utf8') || '{}'); } catch { return {}; }
 }
 function apiError(res, status, msg) { return sendJson(res, status, { ok: false, error: msg }); }
+
+// ---------- Pembayaran kredit (transfer manual, verifikasi admin) ----------
+// Data rekening hanya dari panel admin (db.paymentSettings); kosong = checkout nonaktif.
+const PAYMENT_EXPIRY_MS = 24 * 60 * 60 * 1000;
+const MAX_PROOF_BYTES = 5 * 1024 * 1024;
+function creditPriceIdr(qty) { return Math.floor(qty / 5) * 40000 + (qty % 5) * 10000; }
+function paymentSettings() {
+  const v = db.paymentSettings || {};
+  return { bankName: String(v.bankName || ''), accountNumber: String(v.accountNumber || ''), accountName: String(v.accountName || ''), updatedBy: v.updatedBy || '', updatedAt: v.updatedAt || null };
+}
+function paymentReady() { const v = paymentSettings(); return !!(v.bankName && v.accountNumber && v.accountName); }
+function expirePayments() {
+  if (!Array.isArray(db.payments)) db.payments = [];
+  let changed = false;
+  for (const pay of db.payments) {
+    if (pay.status === 'menunggu' && pay.expiresAt && pay.expiresAt <= Date.now()) { pay.status = 'kedaluwarsa'; changed = true; }
+  }
+  if (changed) saveDb();
+}
+function publicPayment(pay) {
+  return {
+    id: pay.id, username: pay.username, quantity: pay.quantity, credits: pay.credits,
+    baseAmount: pay.baseAmount, uniqueCode: pay.uniqueCode, totalAmount: pay.totalAmount,
+    bankName: pay.bankName, accountNumber: pay.accountNumber, accountName: pay.accountName,
+    status: pay.status, createdAt: pay.createdAt, expiresAt: pay.expiresAt,
+    hasProof: !!pay.proofFile, proofUploadedAt: pay.proofUploadedAt || null,
+    reviewedBy: pay.reviewedBy || '', reviewedAt: pay.reviewedAt || null, rejectReason: pay.rejectReason || '',
+  };
+}
+function detectProofType(buf) {
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { ext: '.jpg', type: 'image/jpeg' };
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return { ext: '.png', type: 'image/png' };
+  if (buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return { ext: '.webp', type: 'image/webp' };
+  if (buf.length >= 5 && buf.toString('ascii', 0, 5) === '%PDF-') return { ext: '.pdf', type: 'application/pdf' };
+  return null;
+}
 // Buat order dari fields+files terparse. Mengembalikan order atau melempar {status,message}.
 function createOrder(user, fields, files, ip) {
   if (db.serviceOn === false) throw Object.assign(new Error('Layanan sedang tutup sementara dan tidak menerima order baru. Order yang sudah berjalan tetap diproses.'), { status: 503 });
@@ -1059,11 +1096,11 @@ const server = http.createServer(async (req, res) => {
 
     // ---------- API JSON untuk UI React ----------
     if (p === '/api/bootstrap' && req.method === 'GET') {
-      if (user && user.banned) return sendJson(res, 200, { ok: true, user: null, orders: [], banned: true, buyCreditFormUrl: BUY_CREDIT_FORM_URL, serviceOn: db.serviceOn !== false });
+      if (user && user.banned) return sendJson(res, 200, { ok: true, user: null, orders: [], banned: true, buyCreditFormUrl: BUY_CREDIT_FORM_URL, paymentReady: paymentReady(), serviceOn: db.serviceOn !== false });
       const orders = !user ? [] : (user.isAdmin ? db.orders : db.orders.filter(o => o.username === user.username));
       // Substatus AI + narator + sumber riset hanya untuk admin.
       const mapOrder = user && user.isAdmin ? adminOrder : publicOrder;
-      return sendJson(res, 200, { ok: true, user: publicUser(user), orders: orders.map(mapOrder), banned: false, buyCreditFormUrl: BUY_CREDIT_FORM_URL, serviceOn: db.serviceOn !== false });
+      return sendJson(res, 200, { ok: true, user: publicUser(user), orders: orders.map(mapOrder), banned: false, buyCreditFormUrl: BUY_CREDIT_FORM_URL, paymentReady: paymentReady(), serviceOn: db.serviceOn !== false });
     }
     if (p === '/api/admin/service' && req.method === 'POST') {
       if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
@@ -1174,6 +1211,140 @@ const server = http.createServer(async (req, res) => {
         const order = createOrder(user, fields, files, clientIp(req));
         return sendJson(res, 200, { ok: true, id: order.id, order: publicOrder(order) });
       } catch (e) { return apiError(res, e.status || 400, e.message); }
+    }
+
+    // ---- Pembayaran kredit pengguna ----
+    if (p === '/api/payments/me' && req.method === 'GET') {
+      if (!user) return apiError(res, 401, 'Silakan masuk dulu.');
+      expirePayments();
+      const mine = (db.payments || []).filter(x => x.username === user.username).sort((a, b) => b.createdAt - a.createdAt).slice(0, 30);
+      return sendJson(res, 200, { ok: true, paymentReady: paymentReady(), payments: mine.map(publicPayment) });
+    }
+    if (p === '/api/payments' && req.method === 'POST') {
+      if (!user) return apiError(res, 401, 'Silakan masuk dulu.');
+      if (user.banned) return apiError(res, 403, 'Akun ini diblokir dan tidak bisa membeli kredit.');
+      if (!paymentReady()) return apiError(res, 503, 'Pembayaran sedang disiapkan dan belum bisa dipakai.');
+      const body = await readJson(req);
+      const quantity = Number(body.quantity);
+      if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) return apiError(res, 400, 'Quantity harus bilangan bulat 1–100.');
+      expirePayments();
+      if (!Array.isArray(db.payments)) db.payments = [];
+      const pendingMine = db.payments.filter(x => x.username === user.username && x.status === 'menunggu').length;
+      if (pendingMine >= 3) return apiError(res, 429, 'Kamu masih punya 3 tagihan menunggu. Selesaikan atau tunggu kedaluwarsa dulu.');
+      if (!user.isAdmin && !rateLimit('pay-user:' + user.username, 5, 60 * 60 * 1000)) return apiError(res, 429, 'Terlalu banyak tagihan dibuat dalam sejam. Coba lagi nanti.');
+      const ip = clientIp(req);
+      if (!user.isAdmin && ip && !rateLimit('pay-ip:' + ip, 10, 60 * 60 * 1000)) return apiError(res, 429, 'Terlalu banyak tagihan dari jaringan ini. Coba lagi nanti.');
+      const baseAmount = creditPriceIdr(quantity);
+      const usedTotals = new Set(db.payments.filter(x => x.status === 'menunggu').map(x => x.totalAmount));
+      let uniqueCode = 0;
+      for (let i = 0; i < 200; i++) {
+        const candidate = 1 + crypto.randomInt(999);
+        if (!usedTotals.has(baseAmount + candidate)) { uniqueCode = candidate; break; }
+      }
+      if (!uniqueCode) return apiError(res, 503, 'Tagihan unik sedang penuh, coba lagi sebentar.');
+      const settings = paymentSettings();
+      db.paymentSeq = (db.paymentSeq || 1000) + 1;
+      const pay = {
+        id: 'PAY-' + db.paymentSeq, username: user.username, quantity, credits: quantity * 10,
+        baseAmount, uniqueCode, totalAmount: baseAmount + uniqueCode,
+        bankName: settings.bankName, accountNumber: settings.accountNumber, accountName: settings.accountName,
+        status: 'menunggu', createdAt: Date.now(), expiresAt: Date.now() + PAYMENT_EXPIRY_MS,
+        proofFile: null, proofType: '', proofUploadedAt: null, reviewedBy: '', reviewedAt: null, rejectReason: '', creditedAt: null,
+      };
+      db.payments.push(pay);
+      saveDb();
+      return sendJson(res, 200, { ok: true, payment: publicPayment(pay) });
+    }
+    const proofUpM = /^\/api\/payments\/(PAY-\d+)\/proof$/.exec(p);
+    if (proofUpM && req.method === 'POST') {
+      if (!user) return apiError(res, 401, 'Silakan masuk dulu.');
+      expirePayments();
+      const pay = (db.payments || []).find(x => x.id === proofUpM[1]);
+      if (!pay || pay.username !== user.username) return apiError(res, 404, 'Tagihan tidak ditemukan.');
+      if (pay.status !== 'menunggu') return apiError(res, 409, 'Tagihan ini sudah tidak menunggu pembayaran.');
+      if (!rateLimit('proof:' + user.username, 10, 60 * 60 * 1000)) return apiError(res, 429, 'Terlalu banyak upload bukti dalam sejam. Coba lagi nanti.');
+      const { files } = await parseForm(req, MAX_PROOF_BYTES + 1024 * 1024);
+      const f = files.proof;
+      if (!f || !f.data.length) return apiError(res, 400, 'Pilih file bukti transfer dulu.');
+      if (f.data.length > MAX_PROOF_BYTES) return apiError(res, 413, 'Bukti transfer maksimal 5 MB.');
+      const detected = detectProofType(f.data);
+      if (!detected) return apiError(res, 400, 'Bukti harus gambar JPG, PNG, WebP, atau PDF asli.');
+      const fileName = pay.id + '-' + crypto.randomBytes(12).toString('hex') + detected.ext;
+      fs.writeFileSync(path.join(PAYMENT_DIR, fileName), f.data);
+      if (pay.proofFile) { try { fs.unlinkSync(path.join(PAYMENT_DIR, path.basename(pay.proofFile))); } catch {} }
+      pay.proofFile = fileName;
+      pay.proofType = detected.type;
+      pay.proofUploadedAt = Date.now();
+      saveDb();
+      return sendJson(res, 200, { ok: true, payment: publicPayment(pay) });
+    }
+    // ---- Pembayaran kredit admin ----
+    if (p === '/api/admin/payments' && req.method === 'GET') {
+      if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
+      expirePayments();
+      const status = url.searchParams.get('status') || '';
+      let list = [...(db.payments || [])].sort((a, b) => b.createdAt - a.createdAt);
+      if (['menunggu', 'disetujui', 'ditolak', 'kedaluwarsa'].includes(status)) list = list.filter(x => x.status === status);
+      return sendJson(res, 200, { ok: true, settings: paymentSettings(), paymentReady: paymentReady(), payments: list.slice(0, 100).map(publicPayment) });
+    }
+    if (p === '/api/admin/payment-settings' && req.method === 'POST') {
+      if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
+      const body = await readJson(req);
+      const bankName = String(body.bankName || '').trim().slice(0, 60);
+      const accountNumber = String(body.accountNumber || '').replace(/[\s-]/g, '').slice(0, 34);
+      const accountName = String(body.accountName || '').trim().slice(0, 80);
+      if (bankName && !accountNumber || bankName && !accountName || accountNumber && !bankName || accountName && !bankName) {
+        return apiError(res, 400, 'Isi lengkap nama bank, nomor rekening, dan nama pemilik, atau kosongkan semuanya untuk menonaktifkan checkout.');
+      }
+      if (accountNumber && !/^[0-9A-Za-z]{5,34}$/.test(accountNumber)) return apiError(res, 400, 'Nomor rekening hanya boleh huruf dan angka, 5–34 karakter.');
+      db.paymentSettings = { bankName, accountNumber, accountName, updatedBy: user.username, updatedAt: Date.now() };
+      auditLog('payment_settings', 'pembayaran', user.username, bankName ? `Rekening pembayaran diatur (${bankName}, pemilik ${accountName}).` : 'Checkout pembayaran dinonaktifkan (data rekening dikosongkan).');
+      saveDb();
+      return sendJson(res, 200, { ok: true, settings: paymentSettings(), paymentReady: paymentReady() });
+    }
+    const adminProofM = /^\/api\/admin\/payments\/(PAY-\d+)\/proof$/.exec(p);
+    if (adminProofM && req.method === 'GET') {
+      if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
+      const pay = (db.payments || []).find(x => x.id === adminProofM[1]);
+      if (!pay || !pay.proofFile) return apiError(res, 404, 'Bukti tidak ditemukan.');
+      const file = path.join(PAYMENT_DIR, path.basename(pay.proofFile));
+      if (!fs.existsSync(file)) return apiError(res, 404, 'Bukti tidak ditemukan.');
+      res.writeHead(200, { 'Content-Type': pay.proofType || 'application/octet-stream', 'Content-Disposition': 'inline', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store' });
+      return fs.createReadStream(file).pipe(res);
+    }
+    const adminPayM = /^\/api\/admin\/payments\/(PAY-\d+)\/(approve|reject)$/.exec(p);
+    if (adminPayM && req.method === 'POST') {
+      if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
+      expirePayments();
+      const pay = (db.payments || []).find(x => x.id === adminPayM[1]);
+      if (!pay) return apiError(res, 404, 'Tagihan tidak ditemukan.');
+      if (adminPayM[2] === 'approve') {
+        if (pay.status === 'disetujui') return sendJson(res, 200, { ok: true, payment: publicPayment(pay), already: true });
+        if (pay.status !== 'menunggu') return apiError(res, 409, 'Tagihan ini sudah ditolak atau kedaluwarsa, tidak bisa disetujui.');
+        if (!pay.proofFile) return apiError(res, 409, 'Bukti transfer belum diupload pengguna.');
+        const target = db.users.find(x => x.username === pay.username);
+        if (!target) return apiError(res, 404, 'Pengguna tagihan tidak ditemukan.');
+        target.credits += pay.credits;
+        pay.status = 'disetujui';
+        pay.reviewedBy = user.username;
+        pay.reviewedAt = Date.now();
+        pay.creditedAt = Date.now();
+        auditLog('payment_approve', pay.username, user.username, `${pay.id} disetujui: +${pay.credits} kredit, saldo ${target.credits}. Total transfer Rp${pay.totalAmount.toLocaleString('id-ID')}.`);
+        saveDb();
+        return sendJson(res, 200, { ok: true, payment: publicPayment(pay) });
+      }
+      const body = await readJson(req);
+      const reason = String(body.reason || '').trim().slice(0, 300);
+      if (pay.status === 'ditolak') return sendJson(res, 200, { ok: true, payment: publicPayment(pay), already: true });
+      if (pay.status !== 'menunggu') return apiError(res, 409, 'Tagihan ini sudah disetujui atau kedaluwarsa, tidak bisa ditolak.');
+      if (!reason) return apiError(res, 400, 'Alasan penolakan wajib diisi.');
+      pay.status = 'ditolak';
+      pay.rejectReason = reason;
+      pay.reviewedBy = user.username;
+      pay.reviewedAt = Date.now();
+      auditLog('payment_reject', pay.username, user.username, `${pay.id} ditolak. Alasan: ${reason}`);
+      saveDb();
+      return sendJson(res, 200, { ok: true, payment: publicPayment(pay) });
     }
     const apiAdminM = /^\/api\/admin\/orders\/(NS-\d+)\/(claim|fail|fallback|package|ai\/generate|ai\/research|ai\/save|ai\/tts|ai\/voice)$/.exec(p);
     if (apiAdminM) {

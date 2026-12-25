@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, navigate } from "../lib/router";
 import { STATUS_CLASS, STATUS_LABEL, TEMPLATE_LABEL, TTS_VOICES, fmtTime, useStore } from "../lib/store";
-import type { AdminUser, AiConfig, AiTestResult, AuditEntry, Order } from "../lib/store";
+import type { AdminUser, AiConfig, AiTestResult, AuditEntry, Order, Payment, PaymentSettings } from "../lib/store";
 import { useToast } from "../lib/toast";
 import { BackArrow, Counter, Go } from "../components/ui";
 import { Page } from "../components/Layout";
@@ -10,7 +10,7 @@ import NotFound from "./NotFound";
 export function AdminList() {
   const { user, orders: all, fetchAiConfig, testAi, serviceOn, adminSetService } = useStore();
   const [svcBusy, setSvcBusy] = useState(false);
-  const [tab, setTab] = useState<"order" | "pengguna">("order");
+  const [tab, setTab] = useState<"order" | "pengguna" | "pembayaran">("order");
   const [filter, setFilter] = useState<Order["status"] | null>(null);
   const [aiConfig, setAiConfig] = useState<AiConfig | null>(null);
   const [aiTest, setAiTest] = useState<AiTestResult | null>(null);
@@ -33,7 +33,7 @@ export function AdminList() {
       <div className="page-head">
         <div>
           <span className="eyebrow">Panel admin</span>
-          <h1>{tab === "order" ? <>Antrean <em>order.</em></> : <>Kelola <em>pengguna.</em></>}</h1>
+          <h1>{tab === "order" ? <>Antrean <em>order.</em></> : tab === "pengguna" ? <>Kelola <em>pengguna.</em></> : <>Verifikasi <em>pembayaran.</em></>}</h1>
         </div>
         <span className="admin-tag">Admin</span>
       </div>
@@ -43,7 +43,7 @@ export function AdminList() {
           <p className="muted" style={{ margin: "6px 0 0" }}>
             {serviceOn
               ? "Layanan menyala: order baru diterima seperti biasa."
-              : "Layanan mati: order baru ditolak server, banner tampil ke pengguna. Login, dashboard, unduhan, panel admin, dan order berjalan tetap jalan."}
+              : "Layanan mati: order baru ditolak server dan semua tombol order abu-abu nonaktif. Login, dashboard, unduhan, panel admin, dan order berjalan tetap jalan."}
           </p>
         </div>
         <button
@@ -72,6 +72,9 @@ export function AdminList() {
         </button>
         <button type="button" role="tab" aria-selected={tab === "pengguna"} className={tab === "pengguna" ? "on" : ""} onClick={() => setTab("pengguna")}>
           Pengguna
+        </button>
+        <button type="button" role="tab" aria-selected={tab === "pembayaran"} className={tab === "pembayaran" ? "on" : ""} onClick={() => setTab("pembayaran")}>
+          Pembayaran
         </button>
       </div>
       {tab === "order" && (
@@ -208,7 +211,209 @@ export function AdminList() {
         </>
       )}
       {tab === "pengguna" && <AdminUsers />}
+      {tab === "pembayaran" && <AdminPayments />}
     </Page>
+  );
+}
+
+
+const PAY_STATUS_LABEL: Record<Payment["status"], string> = {
+  menunggu: "Menunggu",
+  disetujui: "Disetujui",
+  ditolak: "Ditolak",
+  kedaluwarsa: "Kedaluwarsa",
+};
+const rupiahAdmin = (n: number) => "Rp" + n.toLocaleString("id-ID");
+
+function AdminPayments() {
+  const { adminPayments, adminSavePaymentSettings, adminApprovePayment, adminRejectPayment } = useStore();
+  const toast = useToast();
+  const [settings, setSettings] = useState<PaymentSettings>({ bankName: "", accountNumber: "", accountName: "" });
+  const [ready, setReady] = useState(false);
+  const [payments, setPayments] = useState<Payment[]>([]);
+  const [filter, setFilter] = useState<Payment["status"] | "">("");
+  const [busy, setBusy] = useState(false);
+  const [rejectId, setRejectId] = useState("");
+  const [rejectReason, setRejectReason] = useState("");
+
+  const load = async (status = filter) => {
+    const r = await adminPayments(status || undefined);
+    if (r.ok) {
+      if (r.settings) setSettings(r.settings);
+      setReady(!!r.paymentReady);
+      setPayments(r.payments || []);
+    } else if (r.error) toast(r.error, "error");
+  };
+  useEffect(() => {
+    load();
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible") load();
+    }, 10000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filter]);
+
+  const saveSettings = async () => {
+    if (
+      !window.confirm(
+        settings.bankName.trim()
+          ? "Simpan rekening pembayaran ini? Checkout beli kredit langsung aktif memakai rekening tersebut."
+          : "Kosongkan rekening dan nonaktifkan checkout beli kredit?",
+      )
+    )
+      return;
+    setBusy(true);
+    const r = await adminSavePaymentSettings(settings);
+    setBusy(false);
+    if (!r.ok) {
+      toast(r.error || "Gagal menyimpan rekening.", "error");
+      return;
+    }
+    toast(r.paymentReady ? "Rekening tersimpan, checkout aktif." : "Checkout dinonaktifkan.");
+    load();
+  };
+
+  const approve = async (pay: Payment) => {
+    if (!window.confirm(`Setujui ${pay.id}? ${pay.credits} kredit langsung masuk ke ${pay.username}. Pastikan transfer ${rupiahAdmin(pay.totalAmount)} sudah masuk.`)) return;
+    setBusy(true);
+    const r = await adminApprovePayment(pay.id);
+    setBusy(false);
+    if (!r.ok) {
+      toast(r.error || "Gagal menyetujui.", "error");
+      return;
+    }
+    toast(`${pay.id} disetujui, kredit masuk.`);
+    load();
+  };
+
+  const reject = async (pay: Payment) => {
+    if (!rejectReason.trim()) {
+      toast("Alasan penolakan wajib diisi.", "error");
+      return;
+    }
+    setBusy(true);
+    const r = await adminRejectPayment(pay.id, rejectReason.trim());
+    setBusy(false);
+    if (!r.ok) {
+      toast(r.error || "Gagal menolak.", "error");
+      return;
+    }
+    setRejectId("");
+    setRejectReason("");
+    toast(`${pay.id} ditolak.`);
+    load();
+  };
+
+  return (
+    <>
+      <section className="panel">
+        <span className="eyebrow">Rekening pembayaran</span>
+        <p className="muted" style={{ margin: "6px 0 0" }}>
+          {ready
+            ? "Checkout beli kredit aktif memakai rekening di bawah. Tagihan yang sudah dibuat tetap memakai rekening saat tagihan dibuat."
+            : "Checkout beli kredit nonaktif sampai bank, nomor rekening, dan nama pemilik diisi lengkap di sini."}
+        </p>
+        <div className="pay-settings">
+          <div className="field">
+            <label className="label" htmlFor="pay-bank">Nama bank</label>
+            <input id="pay-bank" className="input" value={settings.bankName} onChange={(e) => setSettings({ ...settings, bankName: e.target.value })} placeholder="mis. BCA / BRI / DANA" autoComplete="off" />
+          </div>
+          <div className="field">
+            <label className="label" htmlFor="pay-account">Nomor rekening</label>
+            <input id="pay-account" className="input mono" value={settings.accountNumber} onChange={(e) => setSettings({ ...settings, accountNumber: e.target.value })} placeholder="Nomor rekening tujuan" autoComplete="off" inputMode="numeric" />
+          </div>
+          <div className="field">
+            <label className="label" htmlFor="pay-owner">Nama pemilik</label>
+            <input id="pay-owner" className="input" value={settings.accountName} onChange={(e) => setSettings({ ...settings, accountName: e.target.value })} placeholder="Nama sesuai rekening" autoComplete="off" />
+          </div>
+        </div>
+        <button type="button" className="btn btn-ink btn-noico" disabled={busy} onClick={saveSettings}>
+          Simpan rekening
+        </button>
+        {settings.updatedBy && (
+          <p className="muted" style={{ marginTop: 10, fontSize: 13 }}>
+            Terakhir diubah {settings.updatedBy}
+            {settings.updatedAt ? ` · ${fmtTime(settings.updatedAt)}` : ""}. Kosongkan ketiganya lalu simpan untuk menonaktifkan checkout.
+          </p>
+        )}
+      </section>
+
+      <section className="panel" style={{ marginTop: 22 }}>
+        <span className="eyebrow">Tagihan kredit</span>
+        <div className="admin-tabs" style={{ marginTop: 14, maxWidth: 640 }} role="tablist" aria-label="Filter pembayaran">
+          {(
+            [
+              ["", "Semua"],
+              ["menunggu", "Menunggu"],
+              ["disetujui", "Disetujui"],
+              ["ditolak", "Ditolak"],
+              ["kedaluwarsa", "Kedaluwarsa"],
+            ] as [Payment["status"] | "", string][]
+          ).map(([k, label]) => (
+            <button key={k || "semua"} type="button" role="tab" aria-selected={filter === k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {payments.length === 0 ? (
+          <p className="muted" style={{ marginTop: 18 }}>Belum ada tagihan pada filter ini.</p>
+        ) : (
+          <div className="pay-history" style={{ marginTop: 8 }}>
+            {payments.map((pay) => (
+              <article className="pay-row" key={pay.id}>
+                <div>
+                  <b>
+                    {pay.id} · {pay.username} · {pay.credits} kredit
+                  </b>
+                  <span>
+                    Total {rupiahAdmin(pay.totalAmount)} (harga {rupiahAdmin(pay.baseAmount)} + kode unik {pay.uniqueCode}) ·{" "}
+                    {fmtTime(pay.createdAt)} · berlaku sampai {fmtTime(pay.expiresAt)}
+                    {pay.hasProof ? " · bukti sudah upload" : " · bukti belum upload"}
+                    {pay.status === "ditolak" && pay.rejectReason ? ` · ditolak: ${pay.rejectReason}` : ""}
+                    {pay.reviewedBy ? ` · ditinjau ${pay.reviewedBy}` : ""}
+                  </span>
+                  {rejectId === pay.id && (
+                    <span style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+                      <input
+                        className="input"
+                        style={{ flex: 1, minWidth: 220 }}
+                        value={rejectReason}
+                        onChange={(e) => setRejectReason(e.target.value)}
+                        placeholder="Alasan penolakan, tampil ke pengguna"
+                      />
+                      <button type="button" className="btn btn-sm btn-ink btn-noico" disabled={busy} onClick={() => reject(pay)}>
+                        Tolak tagihan
+                      </button>
+                      <button type="button" className="btn btn-sm btn-ghost btn-noico" disabled={busy} onClick={() => setRejectId("")}>
+                        Batal
+                      </button>
+                    </span>
+                  )}
+                </div>
+                <span className={`badge ${pay.status === "disetujui" ? "done" : pay.status === "ditolak" ? "failed" : "queue"}`}>
+                  {PAY_STATUS_LABEL[pay.status]}
+                </span>
+                {pay.hasProof && (
+                  <a className="btn btn-sm btn-ghost btn-noico" href={`/api/admin/payments/${pay.id}/proof`} target="_blank" rel="noreferrer">
+                    Lihat bukti
+                  </a>
+                )}
+                {pay.status === "menunggu" && (
+                  <>
+                    <button type="button" className="btn btn-sm btn-ink btn-noico" disabled={busy || !pay.hasProof} onClick={() => approve(pay)}>
+                      Setujui
+                    </button>
+                    <button type="button" className="btn btn-sm btn-ghost btn-noico" disabled={busy} onClick={() => { setRejectId(pay.id); setRejectReason(""); }}>
+                      Tolak
+                    </button>
+                  </>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+    </>
   );
 }
 

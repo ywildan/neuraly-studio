@@ -162,12 +162,42 @@ export interface AuditEntry {
   detail: string;
 }
 
+export type PaymentStatus = "menunggu" | "disetujui" | "ditolak" | "kedaluwarsa";
+export interface Payment {
+  id: string;
+  username: string;
+  quantity: number;
+  credits: number;
+  baseAmount: number;
+  uniqueCode: number;
+  totalAmount: number;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  status: PaymentStatus;
+  createdAt: number;
+  expiresAt: number;
+  hasProof: boolean;
+  proofUploadedAt?: number | null;
+  reviewedBy?: string;
+  reviewedAt?: number | null;
+  rejectReason?: string;
+}
+export interface PaymentSettings {
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  updatedBy?: string;
+  updatedAt?: number | null;
+}
+
 interface Store {
   ready: boolean;
   user: User | null;
   orders: Order[];
   banned: boolean;
   buyCreditFormUrl: string;
+  paymentReady: boolean;
   serviceOn: boolean;
   adminSetService: (on: boolean) => Promise<{ ok: boolean; serviceOn?: boolean; error?: string }>;
   refresh: () => Promise<void>;
@@ -188,6 +218,13 @@ interface Store {
   adminAddCredit: (username: string, amount: number, reason: string) => Promise<{ ok: boolean; user?: AdminUser; error?: string }>;
   adminSetBan: (username: string, banned: boolean, reason: string) => Promise<{ ok: boolean; user?: AdminUser; error?: string }>;
   adminAudit: () => Promise<{ ok: boolean; audit?: AuditEntry[]; error?: string }>;
+  myPayments: () => Promise<{ ok: boolean; paymentReady?: boolean; payments?: Payment[]; error?: string }>;
+  createPayment: (quantity: number) => Promise<{ ok: boolean; payment?: Payment; error?: string }>;
+  uploadProof: (id: string, file: File) => Promise<{ ok: boolean; payment?: Payment; error?: string }>;
+  adminPayments: (status?: string) => Promise<{ ok: boolean; settings?: PaymentSettings; paymentReady?: boolean; payments?: Payment[]; error?: string }>;
+  adminSavePaymentSettings: (v: PaymentSettings) => Promise<{ ok: boolean; settings?: PaymentSettings; paymentReady?: boolean; error?: string }>;
+  adminApprovePayment: (id: string) => Promise<{ ok: boolean; payment?: Payment; error?: string }>;
+  adminRejectPayment: (id: string, reason: string) => Promise<{ ok: boolean; payment?: Payment; error?: string }>;
   queuePosition: (o: Order) => number | null;
   activeCount: (username: string) => number;
 }
@@ -227,6 +264,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [orders, setOrders] = useState<Order[]>([]);
   const [banned, setBanned] = useState(false);
   const [buyCreditFormUrl, setBuyCreditFormUrl] = useState("");
+  const [paymentReady, setPaymentReady] = useState(false);
   const [serviceOn, setServiceOn] = useState(true);
 
   const inflightRef = useRef(false);
@@ -247,6 +285,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setOrders(Array.isArray(d.orders) ? d.orders : []);
         setBanned(!!d.banned);
         setBuyCreditFormUrl(typeof d.buyCreditFormUrl === "string" ? d.buyCreditFormUrl : "");
+        setPaymentReady(!!d.paymentReady);
         setServiceOn(d.serviceOn !== false);
       }
       setReady(true);
@@ -306,6 +345,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     orders,
     banned,
     buyCreditFormUrl,
+    paymentReady,
     serviceOn,
     async adminSetService(on) {
       const r = await api("/api/admin/service", jsonInit({ on }));
@@ -397,6 +437,33 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     },
     async adminAudit() {
       return api("/api/admin/audit");
+    },
+    async myPayments() {
+      return api("/api/payments/me");
+    },
+    async createPayment(quantity) {
+      return api("/api/payments", jsonInit({ quantity }));
+    },
+    async uploadProof(id, file) {
+      const fd = new FormData();
+      fd.append("proof", file, file.name);
+      return api(`/api/payments/${id}/proof`, { method: "POST", body: fd });
+    },
+    async adminPayments(status) {
+      return api(`/api/admin/payments${status ? `?status=${encodeURIComponent(status)}` : ""}`);
+    },
+    async adminSavePaymentSettings(v) {
+      const r = await api("/api/admin/payment-settings", jsonInit(v));
+      if (r.ok) setPaymentReady(!!r.paymentReady);
+      return r;
+    },
+    async adminApprovePayment(id) {
+      const r = await api(`/api/admin/payments/${id}/approve`, { method: "POST" });
+      if (r.ok) await refresh();
+      return r;
+    },
+    async adminRejectPayment(id, reason) {
+      return api(`/api/admin/payments/${id}/reject`, jsonInit({ reason }));
     },
     async aiVoice(id, voice) {
       const r = await api(`/api/admin/orders/${id}/ai/voice`, jsonInit({ voice }));
