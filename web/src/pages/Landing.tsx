@@ -467,7 +467,7 @@ function Faq() {
 
 /* ───────── cta ───────── */
 function Cta() {
-  const { user } = useStore();
+  const { user, serviceOn } = useStore();
   return (
     <section className="section tight" style={{ paddingBottom: 96 }}>
       <div className="wrap">
@@ -480,9 +480,15 @@ function Cta() {
               Akun baru dapat {START_CREDITS} kredit. Satu video {VIDEO_COST} kredit dengan voice-over sendiri, atau {VIDEO_COST + TTS_COST}{" "}
               kredit dengan TTS server.
             </p>
-            <Link className="btn btn-lg btn-white btn-noico" to={user ? "/order/new" : "/login"}>
-              <Go icon={false}>{user ? "Buat order" : "Daftar dan mulai"}</Go>
-            </Link>
+            {user && !serviceOn ? (
+              <span className="btn btn-lg btn-noico btn-grey" aria-disabled="true">
+                <Go icon={false}>Buat order</Go>
+              </span>
+            ) : (
+              <Link className="btn btn-lg btn-white btn-noico" to={user ? "/order/new" : "/login"}>
+                <Go icon={false}>{user ? "Buat order" : "Daftar dan mulai"}</Go>
+              </Link>
+            )}
           </div>
         </Reveal>
       </div>
