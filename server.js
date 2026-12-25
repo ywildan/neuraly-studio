@@ -502,6 +502,19 @@ function startNarratorJob(o, opts) {
   // Async: klaim/endpoint tidak menunggu AI selesai.
   generateNarrator(o, opts).catch(() => {});
 }
+// Format TTS 9Router (sama seperti Content Studio): voice menempel di ujung
+// model "gemini/gemini-3.1-flash-tts-preview/<voice>", payload hanya
+// {model, input} — tanpa field voice/response_format. Model tanpa prefix
+// provider akan di-routing ke provider default (openai) dan gagal.
+const GEMINI_TTS_VOICES = ['Zephyr','Puck','Charon','Kore','Fenrir','Leda','Orus','Aoede','Callirrhoe','Autonoe','Enceladus','Iapetus','Umbriel','Algieba','Despina','Erinome','Algenib','Rasalgethi','Laomedeia','Achernar','Alnilam','Schedar','Gacrux','Pulcherrima','Achird','Zubenelgenubi','Vindemiatrix','Sadachbia','Sadaltager','Sulafat'];
+function buildTtsModel(modelBase, voice) {
+  let model = String(modelBase || '').trim().replace(/\/+$/, '');
+  if (!model || /^gemini 3\.1 flash tts$/i.test(model)) model = 'gemini/gemini-3.1-flash-tts-preview';
+  if (!model.includes('/')) model = `gemini/${model}`;
+  const last = model.split('/').pop();
+  if (!GEMINI_TTS_VOICES.includes(last)) model = `${model}/${String(voice || '').trim() || 'Kore'}`;
+  return model;
+}
 async function generateTts(o) {
   const ai = ensureAi(o);
   if (ttsJobs.has(o.id)) return;
@@ -515,12 +528,19 @@ async function generateTts(o) {
     const res = await fetchWithTimeout(`${TTS_BASE_URL}/audio/speech`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TTS_API_KEY}` },
-      body: JSON.stringify({ model: AI_TTS_MODEL, voice: AI_TTS_VOICE, input: ai.narrator, response_format: 'mp3' }),
+      body: JSON.stringify({ model: buildTtsModel(AI_TTS_MODEL, AI_TTS_VOICE), input: ai.narrator }),
     }, 120000);
     if (!res.ok) throw new Error(await readErrorSnippet(res));
     const ct = String(res.headers.get('content-type') || '');
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (!buf.length || ct.includes('application/json') || ct.includes('text/html')) {
+    let buf = Buffer.from(await res.arrayBuffer());
+    if (ct.includes('application/json')) {
+      // 9Router bisa membalas JSON {audio: base64} alih-alih bytes audio.
+      let data = null;
+      try { data = JSON.parse(buf.toString('utf8')); } catch {}
+      if (!data || !data.audio) throw new Error('Respons TTS tidak berisi audio.');
+      buf = Buffer.from(String(data.audio), 'base64');
+    }
+    if (!buf.length || ct.includes('text/html')) {
       throw new Error('Respons TTS bukan file audio.');
     }
     const fileName = `${o.id}-ai.mp3`;
