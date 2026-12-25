@@ -88,7 +88,7 @@ export interface Order {
 }
 
 export const TTS_VOICES = ["Zephyr", "Puck", "Charon", "Kore", "Fenrir", "Leda", "Orus", "Aoede", "Callirrhoe", "Autonoe", "Enceladus", "Iapetus", "Umbriel", "Algieba", "Despina", "Erinome", "Algenib", "Rasalgethi", "Laomedeia", "Achernar", "Alnilam", "Schedar", "Gacrux", "Pulcherrima", "Achird", "Zubenelgenubi", "Vindemiatrix", "Sadachbia", "Sadaltager", "Sulafat"];
-export const START_CREDITS = 10;
+export const START_CREDITS = 5;
 export const VIDEO_COST = 2;
 export const TTS_COST = 3;
 export const MAX_ACTIVE = 3;

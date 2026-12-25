@@ -16,7 +16,7 @@ const SECTIONS: { title: string; body: string[] }[] = [
       "Masuk dan daftar hanya melalui akun Google. Akun baru dibuat otomatis saat pertama kali masuk dan langsung mendapat " +
         START_CREDITS +
         " kredit. Kami memakai nama, email, dan foto profil dari Google untuk identitas akunmu.",
-      "Kamu bertanggung jawab atas keamanan akun Google yang kamu pakai dan atas semua aktivitas order dari akun tersebut. Satu orang sebaiknya memakai satu akun; pembuatan akun berulang untuk mengambil kredit awal dapat berakibat pembatasan akun.",
+      "Kamu bertanggung jawab atas keamanan akun Google yang kamu pakai dan atas semua aktivitas order dari akun tersebut. Satu orang sebaiknya memakai satu akun; pembuatan akun berulang untuk mengambil kredit awal dapat berakibat pembatasan akun. Akun baru maksimal 1 order aktif dalam 24 jam pertama, dan pembuatan akun serta order dapat dibatasi sementara bila terlalu sering dari jaringan yang sama.",
     ],
   },
   {

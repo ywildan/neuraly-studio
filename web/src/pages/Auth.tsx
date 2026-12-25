@@ -18,6 +18,8 @@ export default function Auth() {
   const error =
     errorCode === "banned"
       ? "Akun ini diblokir dan tidak bisa masuk. Hubungi pengelola bila ini keliru."
+      : errorCode === "rate_limited"
+        ? "Terlalu banyak akun baru dari jaringan ini. Coba lagi nanti."
       : errorCode === "google_not_configured"
         ? "Login Google belum dikonfigurasi di server."
         : errorCode

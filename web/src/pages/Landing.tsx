@@ -354,7 +354,7 @@ function Pricing() {
       <div className="wrap">
         <Head
           kicker="Harga kredit"
-          lead={`Harga dihitung per video. Akun baru dapat ${START_CREDITS} kredit, cukup untuk ${START_CREDITS / VIDEO_COST} video VO sendiri atau ${START_CREDITS / (VIDEO_COST + TTS_COST)} video TTS server.`}
+          lead={`Harga dihitung per video. Akun baru dapat ${START_CREDITS} kredit, cukup untuk 1 video TTS server atau ${Math.floor(START_CREDITS / VIDEO_COST)} video VO sendiri.`}
         >
           Harga per video
         </Head>
@@ -394,8 +394,8 @@ function Pricing() {
             </div>
             <p className="muted">Masuk untuk akun baru setelah daftar.</p>
             <ul>
-              <li>Cukup {START_CREDITS / VIDEO_COST} video VO sendiri</li>
-              <li>Atau {START_CREDITS / (VIDEO_COST + TTS_COST)} video TTS server</li>
+              <li>Cukup {Math.floor(START_CREDITS / VIDEO_COST)} video VO sendiri</li>
+              <li>Atau 1 video TTS server</li>
               <li>Dipakai per order, bukan langganan</li>
             </ul>
           </div>
