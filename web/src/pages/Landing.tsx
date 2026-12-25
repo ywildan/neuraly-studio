@@ -28,7 +28,6 @@ function Hero() {
               Lihat template
             </button>
           </div>
-          <p className="spec-line">9:16 · 16:9 · 1:1 — 60 FPS — 50–65 detik — MP4</p>
         </div>
 
         <figure className="hero-phone">
