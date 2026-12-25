@@ -9,6 +9,7 @@ import NotFound from "./NotFound";
 
 export function AdminList() {
   const { user, orders: all, fetchAiConfig, testAi } = useStore();
+  const [tab, setTab] = useState<"order" | "pengguna">("order");
   const [filter, setFilter] = useState<Order["status"] | null>(null);
   const [aiConfig, setAiConfig] = useState<AiConfig | null>(null);
   const [aiTest, setAiTest] = useState<AiTestResult | null>(null);
@@ -31,12 +32,20 @@ export function AdminList() {
       <div className="page-head">
         <div>
           <span className="eyebrow">Panel admin</span>
-          <h1>
-            Antrean <em>order.</em>
-          </h1>
+          <h1>{tab === "order" ? <>Antrean <em>order.</em></> : <>Kelola <em>pengguna.</em></>}</h1>
         </div>
         <span className="admin-tag">Admin</span>
       </div>
+      <div className="admin-tabs" role="tablist" aria-label="Panel admin">
+        <button type="button" role="tab" aria-selected={tab === "order"} className={tab === "order" ? "on" : ""} onClick={() => setTab("order")}>
+          Order
+        </button>
+        <button type="button" role="tab" aria-selected={tab === "pengguna"} className={tab === "pengguna" ? "on" : ""} onClick={() => setTab("pengguna")}>
+          Pengguna
+        </button>
+      </div>
+      {tab === "order" && (
+        <>
       <div className="admin-stats">
         {(
           [
@@ -166,7 +175,9 @@ export function AdminList() {
           {filter ? `Tidak ada order berstatus ${STATUS_LABEL[filter]}.` : "Antrean kosong."}
         </p>
       )}
-      <AdminUsers />
+        </>
+      )}
+      {tab === "pengguna" && <AdminUsers />}
     </Page>
   );
 }

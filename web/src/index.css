@@ -2504,7 +2504,50 @@ html { scroll-padding-top: 96px; }
 .buy-steps { padding: 28px; }
 .buy-steps ol { margin: 14px 0 22px; padding-left: 22px; line-height: 1.75; color: var(--ink-2); }
 .buy-steps .btn[disabled] { opacity: 0.55; cursor: not-allowed; }
-.admin-users { margin-top: 28px; padding: 24px; }
+.admin-users { margin-top: 0; padding: 24px; }
+.admin-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 6px;
+  margin: 0 0 24px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: var(--paper);
+  max-width: 420px;
+}
+.admin-tabs button {
+  flex: 1;
+  min-height: 46px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.admin-tabs button.on {
+  background: var(--grad);
+  color: #fff;
+}
+.admin-user-list {
+  max-height: min(62vh, 680px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 6px;
+  scrollbar-gutter: stable;
+}
+.admin-audit ul {
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 6px;
+}
+@media (max-width: 640px) {
+  .admin-tabs { max-width: none; }
+  .admin-user-list { max-height: 58vh; }
+}
+
 .admin-user-search { display: flex; gap: 8px; flex-wrap: wrap; }
 .admin-user-search input,
 .admin-user-actions input {
