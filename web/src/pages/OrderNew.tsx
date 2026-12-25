@@ -19,6 +19,11 @@ const TEMPLATES: { k: TemplateKey; t: string; d: string; badge?: boolean }[] = [
     t: "Creative Suite Reimagined: Bold Creative Editorial",
     d: "Editorial berani dengan palet ink, warm canvas, coral, cobalt, dan acid lime. Mockup dan kartu dummy bergerak mengikuti narasi.",
   },
+  {
+    k: "kertas-warna",
+    t: "Kertas Warna",
+    d: "Dasar krem hangat dengan aksen oranye, biru, dan hijau dalam gaya kolase kertas yang playful tapi tetap rapi. Stiker, kartu, dan label warna bergerak mengikuti narasi dengan headline besar yang mudah dibaca.",
+  },
   { k: "sendiri", t: "Template sendiri", d: "Jelaskan gaya visual yang kamu mau di kolom bawah." },
 ];
 
