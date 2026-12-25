@@ -332,7 +332,7 @@ function Pricing() {
           </div>
         </Reveal>
         <p className="muted" style={{ marginTop: 20 }}>
-          Butuh kredit tambahan? Mulai <b>Rp10.000 per 10 kredit</b>, paket 50 kredit diskon jadi <b>Rp40.000</b>.{" "}
+          Butuh kredit tambahan? <b>1 quantity = 10 kredit Rp10.000</b>, ambil 5 quantity (50 kredit) diskon jadi <b>Rp40.000</b>.{" "}
           <Link to="/beli-kredit">Beli kredit</Link>. Bila order gagal, kredit yang terpotong dikembalikan penuh.
         </p>
       </div>

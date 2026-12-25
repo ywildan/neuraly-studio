@@ -4,19 +4,32 @@ import { TTS_COST, VIDEO_COST, useStore } from "../lib/store";
 import { Go } from "../components/ui";
 import { Page } from "../components/Layout";
 
-const PACKAGES: { credits: number; price: number; badge?: string }[] = [
-  { credits: 10, price: 10000 },
-  { credits: 20, price: 20000 },
-  { credits: 50, price: 40000, badge: "Diskon" },
-  { credits: 100, price: 75000, badge: "Paling hemat" },
-];
+// Harga satuan quantity: 1 quantity = 10 kredit Rp10.000.
+// Tiap kelipatan 5 quantity (50 kredit) harganya Rp40.000,
+// sisa quantity dihitung Rp10.000 per quantity.
+const CREDITS_PER_QTY = 10;
+const PRICE_PER_QTY = 10000;
+const DISCOUNT_QTY = 5;
+const DISCOUNT_PRICE = 40000;
+const MAX_QTY = 100;
 
 const rupiah = (n: number) => "Rp" + n.toLocaleString("id-ID");
 
+export function creditPrice(qty: number) {
+  const groups = Math.floor(qty / DISCOUNT_QTY);
+  const rest = qty % DISCOUNT_QTY;
+  return groups * DISCOUNT_PRICE + rest * PRICE_PER_QTY;
+}
+
 export default function BuyCredit() {
   const { user, buyCreditFormUrl } = useStore();
-  const [selected, setSelected] = useState(10);
-  const selectedPack = PACKAGES.find((p) => p.credits === selected) || PACKAGES[0];
+  const [qty, setQty] = useState(1);
+
+  const credits = qty * CREDITS_PER_QTY;
+  const normalPrice = qty * PRICE_PER_QTY;
+  const totalPrice = creditPrice(qty);
+  const discount = normalPrice - totalPrice;
+  const clamp = (n: number) => Math.min(MAX_QTY, Math.max(1, Math.floor(n) || 1));
 
   return (
     <Page>
@@ -36,33 +49,79 @@ export default function BuyCredit() {
       </div>
 
       <p className="lead" style={{ maxWidth: "62ch" }}>
-        Harga kredit mulai <b>{rupiah(10000)} per 10 kredit</b>, paket 50 kredit diskon jadi <b>{rupiah(40000)}</b>. Satu video {VIDEO_COST} kredit, TTS server tambah{" "}
-        {TTS_COST} kredit. Pilih paket di bawah, lalu isi formulir pembelian. Kredit masuk ke akunmu setelah pembayaran
-        terverifikasi.
+        Kredit dijual per quantity: <b>1 quantity = 10 kredit seharga {rupiah(PRICE_PER_QTY)}</b>. Ambil{" "}
+        {DISCOUNT_QTY} quantity sekaligus (50 kredit) harganya diskon jadi <b>{rupiah(DISCOUNT_PRICE)}</b>, berlaku
+        untuk tiap kelipatan {DISCOUNT_QTY} quantity. Satu video {VIDEO_COST} kredit, TTS server tambah {TTS_COST}{" "}
+        kredit.
       </p>
 
-      <div className="buy-grid" role="radiogroup" aria-label="Pilihan paket kredit">
-        {PACKAGES.map((pack) => (
-          <button
-            key={pack.credits}
-            type="button"
-            role="radio"
-            aria-checked={selected === pack.credits}
-            className={`buy-pack ${selected === pack.credits ? "on" : ""}`}
-            onClick={() => setSelected(pack.credits)}
-          >
-            <b>
-              {pack.credits} kredit
-              {pack.badge && <span className="buy-badge">{pack.badge}</span>}
-            </b>
-            <span className="buy-price">{rupiah(pack.price)}</span>
-            <span className="muted">
-              {rupiah(Math.round(pack.price / pack.credits))} per kredit · {pack.credits / VIDEO_COST} video VO
-              sendiri · {Math.floor(pack.credits / (VIDEO_COST + TTS_COST))} video TTS server
-            </span>
-          </button>
-        ))}
-      </div>
+      <section className="panel buy-panel">
+        <div className="buy-qty-row">
+          <div>
+            <span className="label">Quantity</span>
+            <p className="muted" style={{ margin: "4px 0 0" }}>
+              1 quantity = {CREDITS_PER_QTY} kredit. Contoh: quantity 2 = 20 kredit {rupiah(20000)}, quantity 5 = 50
+              kredit {rupiah(DISCOUNT_PRICE)}, quantity 6 = 60 kredit {rupiah(creditPrice(6))}, quantity 10 = 100
+              kredit {rupiah(creditPrice(10))}.
+            </p>
+          </div>
+          <div className="qty-stepper">
+            <button type="button" aria-label="Kurangi quantity" onClick={() => setQty((q) => clamp(q - 1))} disabled={qty <= 1}>
+              −
+            </button>
+            <input
+              type="number"
+              min={1}
+              max={MAX_QTY}
+              step={1}
+              value={qty}
+              aria-label="Quantity kredit"
+              onChange={(e) => setQty(clamp(Number(e.target.value)))}
+            />
+            <button type="button" aria-label="Tambah quantity" onClick={() => setQty((q) => clamp(q + 1))} disabled={qty >= MAX_QTY}>
+              +
+            </button>
+          </div>
+        </div>
+
+        <div className="buy-quick" aria-label="Pilihan cepat quantity">
+          {[1, 2, 5, 10].map((n) => (
+            <button key={n} type="button" className={qty === n ? "on" : ""} onClick={() => setQty(n)}>
+              {n} quantity · {n * CREDITS_PER_QTY} kredit
+              {n % DISCOUNT_QTY === 0 && <span className="buy-badge">Diskon</span>}
+            </button>
+          ))}
+        </div>
+
+        <dl className="buy-summary">
+          <div>
+            <dt>Total kredit</dt>
+            <dd>
+              {credits} kredit
+              <span className="muted">
+                {" "}
+                · {credits / VIDEO_COST} video VO sendiri · {Math.floor(credits / (VIDEO_COST + TTS_COST))} video TTS
+                server
+              </span>
+            </dd>
+          </div>
+          <div>
+            <dt>Harga normal</dt>
+            <dd>{rupiah(normalPrice)}</dd>
+          </div>
+          <div>
+            <dt>Diskon</dt>
+            <dd>{discount > 0 ? `−${rupiah(discount)}` : "Belum ada, ambil kelipatan 5 quantity"}</dd>
+          </div>
+          <div className="buy-total">
+            <dt>Total bayar</dt>
+            <dd>
+              {rupiah(totalPrice)}
+              <span className="muted"> · {rupiah(Math.round(totalPrice / credits))} per kredit</span>
+            </dd>
+          </div>
+        </dl>
+      </section>
 
       <section className="panel buy-steps">
         <h2 className="h3">Cara beli</h2>
@@ -82,15 +141,17 @@ export default function BuyCredit() {
             )}
           </li>
           <li>
-            Buka formulir pembelian, isi email yang sama dengan akun Neuraly Studio, paket <b>{selected} kredit</b> (
-            {rupiah(selectedPack.price)}), dan bukti pembayaran sesuai petunjuk di formulir.
+            Buka formulir pembelian, isi email yang sama dengan akun Neuraly Studio, quantity <b>{qty}</b> (
+            {credits} kredit, total bayar {rupiah(totalPrice)}), dan bukti pembayaran sesuai petunjuk di formulir.
           </li>
           <li>Kredit ditambahkan ke saldo akunmu setelah pembayaran terverifikasi. Simpan bukti pembayaranmu.</li>
         </ol>
 
         {buyCreditFormUrl ? (
           <a className="btn btn-lg btn-noico" href={buyCreditFormUrl} target="_blank" rel="noreferrer">
-            <Go icon={false}>Isi formulir pembelian {selected} kredit</Go>
+            <Go icon={false}>
+              Isi formulir pembelian {credits} kredit · {rupiah(totalPrice)}
+            </Go>
           </a>
         ) : (
           <>
