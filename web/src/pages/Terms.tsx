@@ -31,7 +31,8 @@ const SECTIONS: { title: string; body: string[] }[] = [
         " kredit dan order TTS server total " +
         (VIDEO_COST + TTS_COST) +
         " kredit. Kredit terpotong saat order dibuat dan saldo yang tidak cukup membuat order ditolak tanpa potongan.",
-      "Kredit adalah satuan pemakaian di dalam layanan, bukan uang, tidak dapat diuangkan, dipindahkan ke akun lain, atau ditukar di luar layanan ini. Harga kredit dan biaya per order dapat berubah; perubahan tidak berlaku surut untuk order yang sudah dibuat.",
+      "Kredit tambahan dapat dibeli seharga Rp10.000 per 10 kredit dengan pilihan paket 10, 20, 50, dan 100 kredit melalui formulir pembelian di halaman Beli Kredit. Isi email yang sama dengan akun Neuraly Studio dan bukti pembayaran yang benar; kredit ditambahkan setelah pembayaran terverifikasi. Kesalahan email atau bukti pembayaran dapat membuat kredit tertunda atau masuk ke akun yang salah, jadi periksa sebelum mengirim.",
+      "Kredit adalah satuan pemakaian di dalam layanan, bukan uang, tidak dapat diuangkan, dipindahkan ke akun lain, atau ditukar di luar layanan ini. Kredit yang sudah masuk ke akun tidak dapat dikembalikan menjadi uang. Harga kredit dan biaya per order dapat berubah; perubahan tidak berlaku surut untuk order yang sudah dibuat dan pembelian yang sudah terverifikasi.",
     ],
   },
   {
@@ -73,7 +74,7 @@ const SECTIONS: { title: string; body: string[] }[] = [
     title: "9. Larangan penggunaan",
     body: [
       "Kamu dilarang memakai layanan ini untuk konten yang melanggar hukum, menipu, menyesatkan secara berbahaya, mengandung ujaran kebencian atau pelecehan, pornografi, kekerasan ekstrem, perjudian ilegal, atau melanggar hak cipta, merek, privasi, dan hak lain milik pihak lain.",
-      "Kamu juga dilarang menyalahgunakan layanan, termasuk menyerang atau membebani server, mencoba mengakses akun atau order orang lain, mengambil kredit dengan cara curang, dan mengakali batas order aktif. Order atau akun yang melanggar dapat ditolak, dihentikan, atau dibatasi tanpa pengembalian kredit untuk order yang melanggar.",
+      "Kamu juga dilarang menyalahgunakan layanan, termasuk menyerang atau membebani server, mencoba mengakses akun atau order orang lain, mengambil kredit dengan cara curang, memakai bukti pembayaran palsu, dan mengakali batas order aktif. Order atau akun yang melanggar dapat ditolak, dihentikan, dibatasi, atau diblokir sehingga tidak bisa masuk dan membuat order, tanpa pengembalian kredit untuk order yang melanggar.",
     ],
   },
   {

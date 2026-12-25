@@ -332,7 +332,8 @@ function Pricing() {
           </div>
         </Reveal>
         <p className="muted" style={{ marginTop: 20 }}>
-          Bila order gagal, kredit yang terpotong dikembalikan penuh.
+          Butuh kredit tambahan? Harganya <b>Rp10.000 per 10 kredit</b>, pilihan paket 10, 20, 50, dan 100 kredit.{" "}
+          <Link to="/beli-kredit">Beli kredit</Link>. Bila order gagal, kredit yang terpotong dikembalikan penuh.
         </p>
       </div>
     </section>

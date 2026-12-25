@@ -16,9 +16,11 @@ function GoogleMark() {
 export default function Auth() {
   const errorCode = new URLSearchParams(window.location.search).get("auth_error");
   const error =
-    errorCode === "google_not_configured"
-      ? "Login Google belum dikonfigurasi di server."
-      : errorCode
+    errorCode === "banned"
+      ? "Akun ini diblokir dan tidak bisa masuk. Hubungi pengelola bila ini keliru."
+      : errorCode === "google_not_configured"
+        ? "Login Google belum dikonfigurasi di server."
+        : errorCode
         ? "Login Google gagal. Coba lagi sebentar."
         : "";
 

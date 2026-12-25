@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, navigate } from "../lib/router";
 import { STATUS_CLASS, STATUS_LABEL, TEMPLATE_LABEL, TTS_VOICES, fmtTime, useStore } from "../lib/store";
-import type { AiConfig, AiTestResult, Order } from "../lib/store";
+import type { AdminUser, AiConfig, AiTestResult, AuditEntry, Order } from "../lib/store";
 import { useToast } from "../lib/toast";
 import { BackArrow, Counter, Go } from "../components/ui";
 import { Page } from "../components/Layout";
@@ -166,7 +166,145 @@ export function AdminList() {
           {filter ? `Tidak ada order berstatus ${STATUS_LABEL[filter]}.` : "Antrean kosong."}
         </p>
       )}
+      <AdminUsers />
     </Page>
+  );
+}
+
+function AdminUsers() {
+  const { user: me, adminUsers, adminAddCredit, adminSetBan, adminAudit } = useStore();
+  const [q, setQ] = useState("");
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [audit, setAudit] = useState<AuditEntry[]>([]);
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState("");
+  const [forms, setForms] = useState<Record<string, { amount: string; reason: string }>>({});
+
+  const load = async (query: string) => {
+    const [u, a] = await Promise.all([adminUsers(query), adminAudit()]);
+    if (u.ok && u.users) setUsers(u.users);
+    else if (u.error) setMsg(u.error);
+    if (a.ok && a.audit) setAudit(a.audit);
+  };
+  useEffect(() => {
+    load("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const form = (username: string) => forms[username] || { amount: "10", reason: "" };
+  const setForm = (username: string, patch: Partial<{ amount: string; reason: string }>) =>
+    setForms((cur) => ({ ...cur, [username]: { ...form(username), ...patch } }));
+
+  const addCredit = async (u: AdminUser) => {
+    const f = form(u.username);
+    const amount = Number(f.amount);
+    if (!Number.isInteger(amount) || amount < 1) return setMsg("Jumlah kredit harus bilangan bulat positif.");
+    if (!f.reason.trim()) return setMsg("Alasan tambah kredit wajib diisi.");
+    if (!window.confirm(`Tambah ${amount} kredit ke ${u.email || u.username}? Saldo ${u.credits} menjadi ${u.credits + amount}.`)) return;
+    setBusy(u.username);
+    const r = await adminAddCredit(u.username, amount, f.reason.trim());
+    setBusy("");
+    if (!r.ok) return setMsg(r.error || "Gagal menambah kredit.");
+    setMsg(`Kredit ${u.email || u.username} sekarang ${r.user?.credits}.`);
+    setForm(u.username, { reason: "" });
+    load(q);
+  };
+
+  const setBan = async (u: AdminUser) => {
+    const banned = !u.banned;
+    const label = u.email || u.username;
+    if (!window.confirm(banned ? `Blokir ${label}? Akun tidak bisa masuk atau membuat order, sesi lamanya diputus.` : `Cabut blokir ${label}? Akun bisa masuk dan order lagi.`)) return;
+    setBusy(u.username);
+    const r = await adminSetBan(u.username, banned, banned ? "Diblokir dari panel admin." : "Blokir dicabut dari panel admin.");
+    setBusy("");
+    if (!r.ok) return setMsg(r.error || "Gagal mengubah status blokir.");
+    setMsg(banned ? `${label} diblokir.` : `Blokir ${label} dicabut.`);
+    load(q);
+  };
+
+  return (
+    <section className="panel admin-users">
+      <div className="ai-config-head">
+        <div>
+          <span className="eyebrow">Pengguna</span>
+          <p className="muted" style={{ margin: "6px 0 0" }}>
+            Cari pengguna, tambah kredit sesudah pembayaran terverifikasi, atau blokir akun yang melanggar. Semua tindakan tercatat di audit log.
+          </p>
+        </div>
+        <form
+          className="admin-user-search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            load(q);
+          }}
+        >
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cari nama, email, username" aria-label="Cari pengguna" />
+          <button type="submit" className="btn btn-sm btn-ghost btn-noico">Cari</button>
+        </form>
+      </div>
+      {msg && <p className="ai-note" role="status">{msg}</p>}
+      {users.length ? (
+        <div className="admin-user-list">
+          {users.map((u) => (
+            <article key={u.username} className={`admin-user ${u.banned ? "banned" : ""}`}>
+              <div className="admin-user-main">
+                <b>{u.name || u.username}</b>
+                {u.isAdmin && <span className="badge">Admin</span>}
+                {u.banned && <span className="badge st-gagal">Diblokir</span>}
+                <span className="muted">{u.email || u.username}</span>
+                <span className="muted">
+                  Saldo <b>{u.credits} kredit</b> · {u.orderCount} order
+                  {u.createdAt ? ` · bergabung ${fmtTime(u.createdAt)}` : ""}
+                </span>
+              </div>
+              <div className="admin-user-actions">
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={form(u.username).amount}
+                  onChange={(e) => setForm(u.username, { amount: e.target.value })}
+                  aria-label={`Jumlah kredit untuk ${u.username}`}
+                />
+                <input
+                  value={form(u.username).reason}
+                  onChange={(e) => setForm(u.username, { reason: e.target.value })}
+                  placeholder="Alasan, mis. beli 10 kredit terverifikasi"
+                  aria-label={`Alasan tambah kredit ${u.username}`}
+                />
+                <button type="button" className="btn btn-sm btn-ink btn-noico" disabled={busy === u.username} onClick={() => addCredit(u)}>
+                  Tambah kredit
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost btn-noico"
+                  disabled={busy === u.username || u.username === me?.username || (u.isAdmin && !u.banned)}
+                  title={u.username === me?.username ? "Tidak bisa memblokir akun sendiri" : u.isAdmin && !u.banned ? "Akun admin tidak bisa diblokir" : undefined}
+                  onClick={() => setBan(u)}
+                >
+                  {u.banned ? "Cabut blokir" : "Blokir"}
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+      ) : (
+        <p className="muted">Tidak ada pengguna yang cocok.</p>
+      )}
+      {audit.length > 0 && (
+        <div className="admin-audit">
+          <span className="eyebrow">Audit log terbaru</span>
+          <ul>
+            {audit.slice(0, 20).map((a, i) => (
+              <li key={`${a.at}-${i}`}>
+                <span className="muted">{fmtTime(a.at)}</span> <b>{a.action}</b> {a.target} oleh {a.by}
+                {a.detail ? <span className="muted"> — {a.detail}</span> : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
   );
 }
 

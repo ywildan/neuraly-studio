@@ -10,6 +10,7 @@ import OrderDetail from "./pages/OrderDetail";
 import { AdminList, AdminOrder } from "./pages/Admin";
 import NotFound from "./pages/NotFound";
 import Terms from "./pages/Terms";
+import BuyCredit from "./pages/BuyCredit";
 
 function Routes() {
   const path = useRoute();
@@ -19,6 +20,7 @@ function Routes() {
   if (path === "/login") return <Auth />;
   if (path === "/register") return <Auth />;
   if (path === "/syarat" || path === "/terms") return <Terms />;
+  if (path === "/beli-kredit") return <BuyCredit />;
   if (path === "/dashboard") return <Dashboard />;
   if (path === "/order/new") return <OrderNew />;
   if ((m = /^\/order\/(NS-\d+)$/.exec(path))) return <OrderDetail id={m[1]} />;

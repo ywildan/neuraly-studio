@@ -19,6 +19,7 @@ const ADMIN_PASS = process.env.ADMIN_PASS || '';
 const DEMO_USER = process.env.DEMO_USER || 'demo';
 const DEMO_PASS = process.env.DEMO_PASS || '';
 const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || 'https://studio.neuraly.web.id').replace(/\/+$/, '');
+const BUY_CREDIT_FORM_URL = (() => { const v = String(process.env.BUY_CREDIT_FORM_URL || '').trim(); return /^https:\/\//.test(v) ? v : ''; })();
 const PUBLIC_HOST = (() => { try { return new URL(PUBLIC_BASE_URL).hostname; } catch { return 'studio.neuraly.web.id'; } })();
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET || '';
@@ -55,6 +56,7 @@ function loadDb() {
   try { db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); }
   catch { db = { users: [], orders: [], sessions: {}, seq: 1000 }; }
   if (!db.sessions) db.sessions = {};
+  if (!Array.isArray(db.auditLog)) db.auditLog = [];
 }
 function saveDb() {
   const tmp = DB_FILE + '.tmp';
@@ -76,6 +78,19 @@ function verifyPassword(pw, stored) {
   return orig.length === calc.length && crypto.timingSafeEqual(orig, calc);
 }
 function findUser(username) { return db.users.find(u => u.username === username); }
+function auditLog(action, target, by, detail) {
+  if (!Array.isArray(db.auditLog)) db.auditLog = [];
+  db.auditLog.push({ at: Date.now(), action, target, by, detail: String(detail || '').slice(0, 300) });
+  if (db.auditLog.length > 1000) db.auditLog = db.auditLog.slice(-1000);
+}
+function adminUserView(u) {
+  return {
+    username: u.username, name: u.name || '', email: u.email || '', avatar: u.avatar || '',
+    credits: u.credits, isAdmin: !!u.isAdmin, banned: !!u.banned,
+    orderCount: db.orders.filter(o => o.username === u.username).length,
+    createdAt: u.createdAt || null, lastLoginAt: u.lastLoginAt || null,
+  };
+}
 function seedUser(username, password, isAdmin) {
   if (!findUser(username)) {
     db.users.push({ username, passHash: hashPassword(password), credits: START_CREDITS, isAdmin: !!isAdmin, createdAt: Date.now() });
@@ -914,6 +929,7 @@ const server = http.createServer(async (req, res) => {
           throw new Error('profil Google tidak valid');
         }
         const googleUser = upsertGoogleUser(profile);
+        if (googleUser.banned) return redirect(res, '/login?auth_error=banned');
         createSession(res, googleUser.username);
         return redirect(res, googleUser.isAdmin ? '/admin' : '/dashboard');
       } catch (err) {
@@ -924,10 +940,51 @@ const server = http.createServer(async (req, res) => {
 
     // ---------- API JSON untuk UI React ----------
     if (p === '/api/bootstrap' && req.method === 'GET') {
+      if (user && user.banned) return sendJson(res, 200, { ok: true, user: null, orders: [], banned: true, buyCreditFormUrl: BUY_CREDIT_FORM_URL });
       const orders = !user ? [] : (user.isAdmin ? db.orders : db.orders.filter(o => o.username === user.username));
       // Substatus AI + narator + sumber riset hanya untuk admin.
       const mapOrder = user && user.isAdmin ? adminOrder : publicOrder;
-      return sendJson(res, 200, { ok: true, user: publicUser(user), orders: orders.map(mapOrder) });
+      return sendJson(res, 200, { ok: true, user: publicUser(user), orders: orders.map(mapOrder), banned: false, buyCreditFormUrl: BUY_CREDIT_FORM_URL });
+    }
+    if (p === '/api/admin/users' && req.method === 'GET') {
+      if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
+      const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
+      const users = db.users
+        .filter(u => !q || [u.username, u.name, u.email].some(v => String(v || '').toLowerCase().includes(q)))
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+        .map(adminUserView);
+      return sendJson(res, 200, { ok: true, users });
+    }
+    if (p === '/api/admin/audit' && req.method === 'GET') {
+      if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
+      return sendJson(res, 200, { ok: true, audit: [...(db.auditLog || [])].slice(-100).reverse() });
+    }
+    const apiAdminUserM = /^\/api\/admin\/users\/([^/]+)\/(credit|ban)$/.exec(p);
+    if (apiAdminUserM && req.method === 'POST') {
+      if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
+      const target = findUser(decodeURIComponent(apiAdminUserM[1]));
+      if (!target) return apiError(res, 404, 'Pengguna tidak ditemukan.');
+      const body = await readJson(req);
+      if (apiAdminUserM[2] === 'credit') {
+        const amount = Number(body.amount);
+        const reason = String(body.reason || '').trim().slice(0, 200);
+        if (!Number.isInteger(amount) || amount < 1 || amount > 100000) return apiError(res, 400, 'Jumlah kredit harus bilangan bulat 1 sampai 100000.');
+        if (!reason) return apiError(res, 400, 'Alasan tambah kredit wajib diisi.');
+        target.credits += amount;
+        auditLog('credit_add', target.username, user.username, `+${amount} kredit, saldo ${target.credits}. Alasan: ${reason}`);
+        saveDb();
+        return sendJson(res, 200, { ok: true, user: adminUserView(target) });
+      }
+      const banned = body.banned === true;
+      const reason = String(body.reason || '').trim().slice(0, 200);
+      if (banned && target.username === user.username) return apiError(res, 400, 'Admin tidak bisa memblokir akun sendiri.');
+      if (banned && target.isAdmin) return apiError(res, 400, 'Akun admin tidak bisa diblokir dari panel ini.');
+      target.banned = banned;
+      // Sesi lama tidak dihapus supaya bootstrap/order bisa membalas pesan
+      // blokir yang jelas; semua jalur user memeriksa flag banned.
+      auditLog(banned ? 'user_ban' : 'user_unban', target.username, user.username, reason || (banned ? 'Diblokir dari panel admin.' : 'Blokir dicabut dari panel admin.'));
+      saveDb();
+      return sendJson(res, 200, { ok: true, user: adminUserView(target) });
     }
     if (p === '/api/admin/ai/config' && req.method === 'GET') {
       if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
@@ -983,6 +1040,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/orders' && req.method === 'POST') {
       if (!user) return apiError(res, 401, 'Silakan masuk dulu.');
+      if (user.banned) return apiError(res, 403, 'Akun ini diblokir dan tidak bisa membuat order. Hubungi pengelola bila ini keliru.');
       const { fields, files } = await parseForm(req, MAX_VO_BYTES + 1024 * 1024);
       try {
         const order = createOrder(user, fields, files);
@@ -1068,7 +1126,7 @@ const server = http.createServer(async (req, res) => {
     }
     // Rute SPA memakai hash; URL bersih (mis. /login, redirect OAuth ke /dashboard)
     // diarahkan ke bentuk hash-nya, query dipertahankan sebelum hash.
-    if (req.method === 'GET' && (/^\/(login|register|dashboard|order\/new|admin|syarat|terms)$/.test(p) || /^\/(order|admin\/order)\/NS-\d+$/.test(p))) {
+    if (req.method === 'GET' && (/^\/(login|register|dashboard|order\/new|admin|syarat|terms|beli-kredit)$/.test(p) || /^\/(order|admin\/order)\/NS-\d+$/.test(p))) {
       res.writeHead(302, { Location: '/' + url.search + '#' + p });
       return res.end();
     }
@@ -1229,6 +1287,7 @@ const server = http.createServer(async (req, res) => {
     const dlM = /^\/orders\/(NS-\d+)\/download$/.exec(p);
     if (dlM && req.method === 'GET') {
       if (!user) return redirect(res, '/login');
+      if (user.banned) return errorPage(res, null, 403, 'Akun ini diblokir. Hubungi pengelola bila ini keliru.');
       const order = db.orders.find(o => o.id === dlM[1]);
       if (!order || (order.username !== user.username && !user.isAdmin)) return errorPage(res, user, 404, 'Order tidak ditemukan.');
       if (!order.resultFile) return errorPage(res, user, 404, 'Hasil belum tersedia.');

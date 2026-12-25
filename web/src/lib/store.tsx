@@ -131,10 +131,32 @@ export interface NewOrderInput {
   notes: string;
 }
 
+export interface AdminUser {
+  username: string;
+  name: string;
+  email: string;
+  avatar: string;
+  credits: number;
+  isAdmin: boolean;
+  banned: boolean;
+  orderCount: number;
+  createdAt: number | null;
+  lastLoginAt: number | null;
+}
+export interface AuditEntry {
+  at: number;
+  action: string;
+  target: string;
+  by: string;
+  detail: string;
+}
+
 interface Store {
   ready: boolean;
   user: User | null;
   orders: Order[];
+  banned: boolean;
+  buyCreditFormUrl: string;
   refresh: () => Promise<void>;
   logout: () => Promise<void>;
   createOrder: (i: NewOrderInput) => Promise<Result>;
@@ -149,6 +171,10 @@ interface Store {
   aiSave: (id: string, narrator: string) => Promise<Result>;
   aiTts: (id: string) => Promise<Result>;
   aiVoice: (id: string, voice: string) => Promise<Result>;
+  adminUsers: (q: string) => Promise<{ ok: boolean; users?: AdminUser[]; error?: string }>;
+  adminAddCredit: (username: string, amount: number, reason: string) => Promise<{ ok: boolean; user?: AdminUser; error?: string }>;
+  adminSetBan: (username: string, banned: boolean, reason: string) => Promise<{ ok: boolean; user?: AdminUser; error?: string }>;
+  adminAudit: () => Promise<{ ok: boolean; audit?: AuditEntry[]; error?: string }>;
   queuePosition: (o: Order) => number | null;
   activeCount: (username: string) => number;
 }
@@ -186,6 +212,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [banned, setBanned] = useState(false);
+  const [buyCreditFormUrl, setBuyCreditFormUrl] = useState("");
 
   const inflightRef = useRef(false);
   const lastRefreshRef = useRef(0);
@@ -203,6 +231,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (d && d.ok !== false) {
         setUser(d.user ?? null);
         setOrders(Array.isArray(d.orders) ? d.orders : []);
+        setBanned(!!d.banned);
+        setBuyCreditFormUrl(typeof d.buyCreditFormUrl === "string" ? d.buyCreditFormUrl : "");
       }
       setReady(true);
     } finally {
@@ -259,6 +289,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     ready,
     user,
     orders,
+    banned,
+    buyCreditFormUrl,
     refresh,
     queuePosition,
     activeCount,
@@ -326,6 +358,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const r = await api(`/api/admin/orders/${id}/ai/tts`, { method: "POST" });
       if (r.ok) await refresh();
       return r;
+    },
+    async adminUsers(q) {
+      return api(`/api/admin/users?q=${encodeURIComponent(q)}`);
+    },
+    async adminAddCredit(username, amount, reason) {
+      const r = await api(`/api/admin/users/${encodeURIComponent(username)}/credit`, jsonInit({ amount, reason }));
+      if (r.ok) await refresh();
+      return r;
+    },
+    async adminSetBan(username, bannedFlag, reason) {
+      const r = await api(`/api/admin/users/${encodeURIComponent(username)}/ban`, jsonInit({ banned: bannedFlag, reason }));
+      if (r.ok) await refresh();
+      return r;
+    },
+    async adminAudit() {
+      return api("/api/admin/audit");
     },
     async aiVoice(id, voice) {
       const r = await api(`/api/admin/orders/${id}/ai/voice`, jsonInit({ voice }));

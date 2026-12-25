@@ -47,7 +47,7 @@ export default function Dashboard() {
           <div className="num">
             <Counter to={user.credits} duration={900} />
           </div>
-          <p className="bnote">Video {VIDEO_COST} kredit · TTS server +{TTS_COST} kredit</p>
+          <p className="bnote">Video {VIDEO_COST} kredit · TTS server +{TTS_COST} kredit · <Link to="/beli-kredit">Beli kredit</Link></p>
         </div>
         <div className="panel stat">
           <span className="eyebrow">Order aktif</span>
