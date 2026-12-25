@@ -47,6 +47,8 @@ export default function OrderNew() {
     ratio: "9:16",
     voType: "upload",
     ttsVoice: "Zephyr",
+    scriptSource: "ai",
+    ownScript: "",
     voFileName: "",
     voFile: null,
     notes: "",
@@ -65,6 +67,12 @@ export default function OrderNew() {
     if (s === 0 && !f.topic.trim()) return "Isi topik atau naskah dulu ya.";
     if (s === 2 && f.template === "sendiri" && !f.templateDesc.trim()) return "Deskripsi template sendiri wajib diisi.";
     if (s === 4 && f.voType === "upload" && !f.voFile) return "Pilih file voice-over dulu, atau ganti ke TTS server.";
+    if (s === 4 && f.voType === "tts" && f.scriptSource === "own") {
+      const words = f.ownScript.trim() ? f.ownScript.trim().split(/\s+/).length : 0;
+      if (!f.ownScript.trim()) return "Naskah narator sendiri wajib diisi.";
+      if (f.ownScript.trim().length > 2000) return "Naskah narator sendiri maksimal 2000 karakter.";
+      if (words < 135 || words > 150) return `Naskah narator sendiri harus 135–150 kata, sekarang ${words} kata.`;
+    }
     return "";
   };
 
@@ -295,6 +303,48 @@ export default function OrderNew() {
                   </label>
                 ))}
                 {f.voType === "tts" && (
+                  <>
+                    <div className="field">
+                      <div className="label">Sumber naskah narator</div>
+                      {(
+                        [
+                          ["ai", "Dibuatkan", "Naskah ditulis dari topikmu dengan riset fakta, 135–150 kata."],
+                          ["own", "Naskah sendiri", "Teks naratormu dipakai persis apa adanya, tanpa diubah."],
+                        ] as ["ai" | "own", string, string][]
+                      ).map(([k, t, d]) => (
+                        <label key={k} className={`choice ${f.scriptSource === k ? "on" : ""}`}>
+                          <input type="radio" name="script-source" checked={f.scriptSource === k} onChange={() => set("scriptSource", k)} />
+                          <span className="radio" />
+                          <span>
+                            <b>{t}</b>
+                            <span className="d">{d}</span>
+                          </span>
+                        </label>
+                      ))}
+                      {f.scriptSource === "own" && (
+                        <div style={{ marginTop: 14 }}>
+                          <label className="label" htmlFor="own-script">
+                            Teks narator{" "}
+                            <small>
+                              {f.ownScript.trim() ? f.ownScript.trim().split(/\s+/).length : 0} / 135–150 kata · maks 2000 karakter
+                            </small>
+                          </label>
+                          <textarea
+                            id="own-script"
+                            className="textarea"
+                            rows={8}
+                            maxLength={2000}
+                            value={f.ownScript}
+                            onChange={(e) => set("ownScript", e.target.value)}
+                            placeholder="Tulis teks persis yang akan dibacakan suara TTS, 135–150 kata."
+                          />
+                          <p className="hint">
+                            Teks ini dibacakan apa adanya tanpa riset dan tanpa ditulis ulang. Pastikan ejaan dan tanda bacanya sudah
+                            seperti yang kamu mau dengar.
+                          </p>
+                        </div>
+                      )}
+                    </div>
                   <div className="field">
                     <label className="label" htmlFor="tts-voice">
                       Pilihan suara <small>bawaan Zephyr · tetap +{TTS_COST} kredit</small>
@@ -313,6 +363,7 @@ export default function OrderNew() {
                     </select>
                     <p className="hint">Suara ini yang membacakan naskahmu. Bisa diganti lagi di langkah ini sebelum order dibuat.</p>
                   </div>
+                  </>
                 )}
                 {f.voType === "upload" && (
                   <div className="field">
@@ -405,7 +456,17 @@ export default function OrderNew() {
                   </button>
                   <button type="button" className="invoice-row" onClick={() => editStep(4)}>
                     <span>Voice-over</span>
-                    <b>{f.voType === "tts" ? `TTS server · suara ${f.ttsVoice}` : `VO sendiri${f.voFileName ? ` · ${f.voFileName}` : ""}`}</b>
+                    <b>
+                      {f.voType === "tts"
+                        ? `TTS server · suara ${f.ttsVoice} · ${f.scriptSource === "own" ? "naskah sendiri" : "naskah dibuatkan"}`
+                        : `VO sendiri${f.voFileName ? ` · ${f.voFileName}` : ""}`}
+                    </b>
+                    {f.voType === "tts" && f.scriptSource === "own" && f.ownScript.trim() && (
+                      <span className="d">
+                        “{f.ownScript.trim().slice(0, 90)}
+                        {f.ownScript.trim().length > 90 ? "…" : ""}” · {f.ownScript.trim().split(/\s+/).length} kata
+                      </span>
+                    )}
                   </button>
                   <button type="button" className="invoice-row" onClick={() => editStep(5)}>
                     <span>Catatan</span>

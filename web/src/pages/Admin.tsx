@@ -545,7 +545,10 @@ export function AdminOrder({ id }: { id: string }) {
               </p>
               {(ai.research.status === "skipped" || ai.research.status === "error" || ai.research.status === "thin") && (
                 <p className="ai-note warn" role="status">
-                  {ai.research.status === "skipped" && "Tanpa riset search — narator hanya dari topik user, dilarang mengarang fakta. Isi SEARCH_API_KEY di env server untuk riset otomatis."}
+                  {ai.research.status === "skipped" &&
+                    (o.scriptSource === "own"
+                      ? "Naskah narator dari pengguna sendiri — dipakai persis apa adanya, tanpa riset dan tanpa generate AI. Langsung Buat TTS."
+                      : "Tanpa riset search — narator hanya dari topik user, dilarang mengarang fakta. Isi SEARCH_API_KEY di env server untuk riset otomatis.")}
                   {ai.research.status === "error" && `Riset search gagal (${ai.research.error || "tidak diketahui"}). Narator tetap dibuat hanya dari topik user tanpa mengarang fakta.`}
                   {ai.research.status === "thin" && "Hasil riset tipis (kurang dari 2 sumber). Cek narator ekstra hati-hati sebelum dipakai."}
                 </p>
@@ -569,7 +572,8 @@ export function AdminOrder({ id }: { id: string }) {
 
               <div className="field" style={{ marginTop: 18 }}>
                 <label htmlFor="ai-narrator">
-                  Narator final {draft.trim() ? `· ${draft.trim().split(/\s+/).length} kata` : ""}
+                  Narator final{o.scriptSource === "own" ? " · naskah sendiri pengguna" : ""}{" "}
+                  {draft.trim() ? `· ${draft.trim().split(/\s+/).length} kata` : ""}
                 </label>
                 <textarea
                   id="ai-narrator"
@@ -578,11 +582,14 @@ export function AdminOrder({ id }: { id: string }) {
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                   placeholder={ai.status === "generating" || ai.research.status === "searching" ? "AI sedang riset/menulis narator…" : "Narator hasil AI muncul di sini, bisa diedit manual."}
-                  disabled={ai.status === "generating"}
+                  disabled={ai.status === "generating" || o.scriptSource === "own"}
+                  readOnly={o.scriptSource === "own"}
                 />
               </div>
 
               <div className="ai-actions">
+                {o.scriptSource !== "own" && (
+                  <>
                 <button
                   type="button" className="btn btn-sm btn-noico"
                   disabled={busy || aiBusy || ai.attempts >= ai.maxAttempts}
@@ -604,6 +611,8 @@ export function AdminOrder({ id }: { id: string }) {
                 >
                   Simpan narator
                 </button>
+                  </>
+                )}
                 {o.voType === "tts" && (
                   <>
                     <label className="voice-admin">

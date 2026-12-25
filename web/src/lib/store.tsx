@@ -70,6 +70,8 @@ export interface Order {
   ratio: "9:16" | "16:9" | "1:1";
   voType: VoType;
   ttsVoice?: string;
+  scriptSource?: "ai" | "own";
+  ownScript?: string;
   voFileName: string;
   notes: string;
   status: Status;
@@ -126,6 +128,8 @@ export interface NewOrderInput {
   ratio: Order["ratio"];
   voType: VoType;
   ttsVoice: string;
+  scriptSource: "ai" | "own";
+  ownScript: string;
   voFileName: string;
   voFile?: File | null;
   notes: string;
@@ -326,6 +330,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       fd.append("ratio", i.ratio);
       fd.append("voType", i.voType);
       fd.append("ttsVoice", i.ttsVoice || "Zephyr");
+      fd.append("scriptSource", i.voType === "tts" ? i.scriptSource : "ai");
+      if (i.voType === "tts" && i.scriptSource === "own") fd.append("ownScript", i.ownScript);
       fd.append("notes", i.notes);
       if (i.voType === "upload" && i.voFile) fd.append("voFile", i.voFile, i.voFile.name);
       const r = await api("/api/orders", { method: "POST", body: fd });

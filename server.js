@@ -364,6 +364,11 @@ function defaultAi() {
     ttsStatus: 'idle', ttsAttempts: 0, ttsError: '', ttsFile: null, ttsDurationEstSec: null, ttsLinkToken: null,
   };
 }
+const OWN_SCRIPT_MIN_WORDS = 135;
+const OWN_SCRIPT_MAX_WORDS = 150;
+const OWN_SCRIPT_MAX_CHARS = 2000;
+function countWords(text) { const t = String(text || '').trim(); return t ? t.split(/\s+/).length : 0; }
+function isOwnScriptOrder(o) { return o && o.voType === 'tts' && o.scriptSource === 'own'; }
 function ensureAi(o) {
   if (!o.ai || typeof o.ai !== 'object') o.ai = defaultAi();
   const d = defaultAi();
@@ -736,7 +741,7 @@ function publicOrder(o) {
   return {
     id: o.id, username: o.username, topic: o.topic, template: o.template,
     templateDesc: o.templateDesc || '', brandName: o.brandName || '', brandHandle: o.brandHandle || '',
-    ratio: o.ratio, voType: o.voType, ttsVoice: o.ttsVoice || (o.voType === 'tts' ? 'Zephyr' : ''), voFileName: o.voFile || '', notes: o.notes || '',
+    ratio: o.ratio, voType: o.voType, ttsVoice: o.ttsVoice || (o.voType === 'tts' ? 'Zephyr' : ''), scriptSource: o.voType === 'tts' ? (o.scriptSource === 'own' ? 'own' : 'ai') : 'ai', ownScript: o.scriptSource === 'own' ? (o.ownScript || '') : '', voFileName: o.voFile || '', notes: o.notes || '',
     status: o.status, createdAt: o.createdAt, claimedAt: o.claimedAt || null,
     doneAt: o.doneAt || null, refunded: !!o.refunded, creditCharged: o.creditCharged ?? o.ttsCharged ?? 0, hasResult: !!o.resultFile,
     resultExpiresAt: o.resultFile ? resultExpiresAt(o) : null, resultExpired: !!o.resultExpiredAt,
@@ -763,6 +768,14 @@ function createOrder(user, fields, files, ip) {
   const ratio = ['9:16', '16:9', '1:1'].includes(fields.ratio) ? fields.ratio : '9:16';
   const voType = fields.voType === 'tts' ? 'tts' : 'upload';
   const ttsVoice = voType === 'tts' ? (GEMINI_TTS_VOICES.includes(String(fields.ttsVoice || '')) ? String(fields.ttsVoice) : 'Zephyr') : '';
+  const scriptSource = voType === 'tts' && fields.scriptSource === 'own' ? 'own' : 'ai';
+  const ownScript = scriptSource === 'own' ? String(fields.ownScript || '').trim() : '';
+  if (scriptSource === 'own') {
+    if (!ownScript) throw Object.assign(new Error('Naskah narator sendiri wajib diisi.'), { status: 400 });
+    if (ownScript.length > OWN_SCRIPT_MAX_CHARS) throw Object.assign(new Error(`Naskah narator sendiri maksimal ${OWN_SCRIPT_MAX_CHARS} karakter.`), { status: 400 });
+    const words = countWords(ownScript);
+    if (words < OWN_SCRIPT_MIN_WORDS || words > OWN_SCRIPT_MAX_WORDS) throw Object.assign(new Error(`Naskah narator sendiri harus ${OWN_SCRIPT_MIN_WORDS}–${OWN_SCRIPT_MAX_WORDS} kata, sekarang ${words} kata.`), { status: 400 });
+  }
   const notes = String(fields.notes || '').trim();
   if (!topic) throw Object.assign(new Error('Topik/naskah wajib diisi.'), { status: 400 });
   if (topic.length > 4000) throw Object.assign(new Error('Topik/naskah maksimal 4000 karakter.'), { status: 400 });
@@ -788,12 +801,20 @@ function createOrder(user, fields, files, ip) {
   user.credits -= creditCharged;
   const id = 'NS-' + (++db.seq);
   const order = {
-    id, username: user.username, topic, template, templateDesc, brandName, brandHandle, ratio, voType, ttsVoice, notes,
+    id, username: user.username, topic, template, templateDesc, brandName, brandHandle, ratio, voType, ttsVoice, scriptSource, ownScript, notes,
     status: 'menunggu', createdAt: Date.now(), voFile: null, resultFile: null, resultLink: null,
     uploadToken: null, tokenHash: null, tokenExpires: null, tokenUsed: false,
     ttsCharged: voType === 'tts' ? TTS_COST : 0, creditCharged, refunded: false,
     ai: defaultAi(),
   };
+  if (scriptSource === 'own') {
+    // Teks pengguna dipakai persis apa adanya: tanpa riset, tanpa generate AI.
+    order.ai.narrator = ownScript;
+    order.ai.status = 'ready';
+    order.ai.research.status = 'skipped';
+    order.ai.research.error = 'Naskah narator dari pengguna sendiri, riset dan generate AI dilewati.';
+    order.ai.updatedAt = Date.now();
+  }
   if (voType === 'upload') {
     order.voFile = id + voExt;
     fs.writeFileSync(path.join(VO_DIR, order.voFile), files.voFile.data);
@@ -811,6 +832,16 @@ function claimOrder(o) {
     o.tokenExpires = Date.now() + TOKEN_TTL_MS;
     o.tokenUsed = false;
     const ai = ensureAi(o);
+    if (isOwnScriptOrder(o)) {
+      ai.narrator = o.ownScript || ai.narrator;
+      ai.status = 'ready';
+      ai.error = '';
+      ai.research.status = 'skipped';
+      ai.research.error = 'Naskah narator dari pengguna sendiri, riset dan generate AI dilewati.';
+      ai.updatedAt = Date.now();
+      saveDb();
+      return;
+    }
     const missing = textAiMissing();
     if (missing.length) {
       // Fallback manual: klaim tetap sukses, paket lama tetap bisa dipakai.
@@ -1159,6 +1190,7 @@ const server = http.createServer(async (req, res) => {
       if (action.startsWith('ai/') && req.method === 'POST') {
         const ai = ensureAi(o);
         if (o.status !== 'diproses') return apiError(res, 409, 'AI hanya berjalan saat order diproses (klaim dulu).');
+        if (isOwnScriptOrder(o) && ['ai/generate', 'ai/research', 'ai/save'].includes(action)) return apiError(res, 409, 'Order ini memakai naskah narator sendiri dari pengguna. Teksnya dipakai persis apa adanya, tidak bisa di-riset, di-generate ulang, atau diubah. Langsung Buat TTS saja.');
         if (action === 'ai/generate') {
           const missing = textAiMissing();
           if (missing.length) return apiError(res, 409, `AI belum terkonfigurasi: ${missing.join(', ')} belum diisi di env server.`);
