@@ -21,8 +21,8 @@ function Hero() {
             server total {VIDEO_COST + TTS_COST} kredit. Video yang selesai bisa diunduh sebagai MP4 dari dashboard.
           </p>
           <div className="hero-cta" style={{ marginTop: 36 }}>
-            <Link className="btn btn-lg" to={user ? "/order/new" : "/login"}>
-              <Go>{user ? "Buat order" : `Daftar & dapat ${START_CREDITS} kredit`}</Go>
+            <Link className="btn btn-lg btn-noico" to={user ? "/order/new" : "/login"}>
+              <Go icon={false}>{user ? "Buat order" : `Daftar & dapat ${START_CREDITS} kredit`}</Go>
             </Link>
             <button className="btn btn-lg btn-ghost btn-noico" onClick={() => scrollToId("template")}>
               Lihat template
@@ -114,7 +114,7 @@ function PublicQueue() {
             <div className="queue-empty">
               <p>Daftar antrean hanya tampil untuk pengguna yang sudah masuk.</p>
               <p style={{ marginTop: 16 }}>
-                <Link className="btn" to="/login">Masuk / daftar</Link>
+                <Link className="btn btn-noico queue-login-btn" to="/login">Masuk / daftar</Link>
               </p>
             </div>
           ) : failed && !data ? (
@@ -356,8 +356,8 @@ function Cta() {
               Akun baru dapat {START_CREDITS} kredit. Satu video {VIDEO_COST} kredit dengan voice-over sendiri, atau {VIDEO_COST + TTS_COST}{" "}
               kredit dengan TTS server.
             </p>
-            <Link className="btn btn-lg btn-white" to={user ? "/order/new" : "/login"}>
-              <Go>{user ? "Buat order" : "Daftar dan mulai"}</Go>
+            <Link className="btn btn-lg btn-white btn-noico" to={user ? "/order/new" : "/login"}>
+              <Go icon={false}>{user ? "Buat order" : "Daftar dan mulai"}</Go>
             </Link>
           </div>
         </Reveal>

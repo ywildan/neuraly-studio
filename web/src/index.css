@@ -2182,6 +2182,16 @@ button {
 .queue-row > div:first-child span { color: var(--mute); font-size: 13.5px; }
 .queue-meta { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; color: var(--ink-2); font-size: 13.5px; }
 .queue-empty { padding: 34px 28px; color: var(--mute); text-align: center; }
+.queue-login-btn {
+  justify-content: center;
+  min-width: min(280px, 100%);
+  padding-inline: 28px;
+  text-align: center;
+}
+@media (max-width: 720px) {
+  .queue-empty { padding: 28px 20px; }
+  .queue-login-btn { display: flex; width: 100%; max-width: 340px; margin-inline: auto; }
+}
 @media (max-width: 720px) {
   .queue-summary { grid-template-columns: repeat(3, 1fr); padding: 20px; }
   .queue-updated { grid-column: 1 / -1; padding-bottom: 0; text-align: left; }
