@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, navigate } from "../lib/router";
-import { STATUS_CLASS, STATUS_LABEL, TEMPLATE_LABEL, fmtTime, useStore } from "../lib/store";
+import { STATUS_CLASS, STATUS_LABEL, TEMPLATE_LABEL, TTS_VOICES, fmtTime, useStore } from "../lib/store";
 import type { AiConfig, AiTestResult, Order } from "../lib/store";
 import { useToast } from "../lib/toast";
 import { BackArrow, Counter, Go } from "../components/ui";
@@ -179,7 +179,7 @@ const RESEARCH_LABEL: Record<string, string> = {
 };
 
 export function AdminOrder({ id }: { id: string }) {
-  const { user, orders, refresh, claim, fail, fallbackLink, fetchPackage, aiGenerate, aiResearch, aiSave, aiTts } = useStore();
+  const { user, orders, refresh, claim, fail, fallbackLink, fetchPackage, aiGenerate, aiResearch, aiSave, aiTts, aiVoice } = useStore();
   const toast = useToast();
   const [pkg, setPkg] = useState("");
   const [link, setLink] = useState("");
@@ -399,13 +399,30 @@ export function AdminOrder({ id }: { id: string }) {
                   Simpan narator
                 </button>
                 {o.voType === "tts" && (
-                  <button
-                    type="button" className="btn btn-sm btn-ink btn-noico"
-                    disabled={busy || aiBusy || !ai.narrator.trim() || ai.ttsAttempts >= ai.maxAttempts}
-                    onClick={() => run(() => aiTts(o.id), "TTS server dimulai, status diperbarui otomatis.")}
-                  >
-                    Buat TTS server (sisa {ai.maxAttempts - ai.ttsAttempts})
-                  </button>
+                  <>
+                    <label className="voice-admin">
+                      <span>Suara TTS</span>
+                      <select
+                        className="voice-select"
+                        value={o.ttsVoice || "Zephyr"}
+                        disabled={busy || aiBusy}
+                        onChange={(e) => run(() => aiVoice(o.id, e.target.value), `Suara TTS diganti ke ${e.target.value}.`)}
+                      >
+                        {TTS_VOICES.map((v) => (
+                          <option key={v} value={v}>
+                            {v}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <button
+                      type="button" className="btn btn-sm btn-ink btn-noico"
+                      disabled={busy || aiBusy || !ai.narrator.trim() || ai.ttsAttempts >= ai.maxAttempts}
+                      onClick={() => run(() => aiTts(o.id), "TTS server dimulai, status diperbarui otomatis.")}
+                    >
+                      Buat TTS server (sisa {ai.maxAttempts - ai.ttsAttempts})
+                    </button>
+                  </>
                 )}
               </div>
 

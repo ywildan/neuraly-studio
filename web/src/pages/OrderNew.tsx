@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, navigate } from "../lib/router";
-import { MAX_ACTIVE, TEMPLATE_LABEL, TTS_COST, VIDEO_COST, useStore } from "../lib/store";
+import { MAX_ACTIVE, TEMPLATE_LABEL, TTS_COST, TTS_VOICES, VIDEO_COST, useStore } from "../lib/store";
 import type { NewOrderInput, TemplateKey, VoType } from "../lib/store";
 import { useToast } from "../lib/toast";
 import { Go, ICONS, Icon } from "../components/ui";
@@ -47,6 +47,7 @@ export default function OrderNew() {
     brandHandle: "",
     ratio: "9:16",
     voType: "upload",
+    ttsVoice: "Zephyr",
     voFileName: "",
     voFile: null,
     notes: "",
@@ -294,6 +295,26 @@ export default function OrderNew() {
                     </span>
                   </label>
                 ))}
+                {f.voType === "tts" && (
+                  <div className="field">
+                    <label className="label" htmlFor="tts-voice">
+                      Pilihan suara <small>bawaan Zephyr · tetap +{TTS_COST} kredit</small>
+                    </label>
+                    <select
+                      id="tts-voice"
+                      className="voice-select"
+                      value={f.ttsVoice}
+                      onChange={(e) => set("ttsVoice", e.target.value)}
+                    >
+                      {TTS_VOICES.map((v) => (
+                        <option key={v} value={v}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="hint">Suara ini yang membacakan naskahmu. Bisa diganti lagi di langkah ini sebelum order dibuat.</p>
+                  </div>
+                )}
                 {f.voType === "upload" && (
                   <div className="field">
                     <div className="label">
@@ -385,7 +406,7 @@ export default function OrderNew() {
                   </button>
                   <button type="button" className="invoice-row" onClick={() => editStep(4)}>
                     <span>Voice-over</span>
-                    <b>{f.voType === "tts" ? "TTS server" : `VO sendiri${f.voFileName ? ` · ${f.voFileName}` : ""}`}</b>
+                    <b>{f.voType === "tts" ? `TTS server · suara ${f.ttsVoice}` : `VO sendiri${f.voFileName ? ` · ${f.voFileName}` : ""}`}</b>
                   </button>
                   <button type="button" className="invoice-row" onClick={() => editStep(5)}>
                     <span>Catatan</span>

@@ -69,6 +69,7 @@ export interface Order {
   brandHandle: string;
   ratio: "9:16" | "16:9" | "1:1";
   voType: VoType;
+  ttsVoice?: string;
   voFileName: string;
   notes: string;
   status: Status;
@@ -86,6 +87,7 @@ export interface Order {
   ai?: AiState;
 }
 
+export const TTS_VOICES = ["Zephyr", "Puck", "Charon", "Kore", "Fenrir", "Leda", "Orus", "Aoede", "Callirrhoe", "Autonoe", "Enceladus", "Iapetus", "Umbriel", "Algieba", "Despina", "Erinome", "Algenib", "Rasalgethi", "Laomedeia", "Achernar", "Alnilam", "Schedar", "Gacrux", "Pulcherrima", "Achird", "Zubenelgenubi", "Vindemiatrix", "Sadachbia", "Sadaltager", "Sulafat"];
 export const START_CREDITS = 10;
 export const VIDEO_COST = 2;
 export const TTS_COST = 3;
@@ -123,6 +125,7 @@ export interface NewOrderInput {
   brandHandle: string;
   ratio: Order["ratio"];
   voType: VoType;
+  ttsVoice: string;
   voFileName: string;
   voFile?: File | null;
   notes: string;
@@ -145,6 +148,7 @@ interface Store {
   aiResearch: (id: string) => Promise<Result>;
   aiSave: (id: string, narrator: string) => Promise<Result>;
   aiTts: (id: string) => Promise<Result>;
+  aiVoice: (id: string, voice: string) => Promise<Result>;
   queuePosition: (o: Order) => number | null;
   activeCount: (username: string) => number;
 }
@@ -272,6 +276,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       fd.append("brandHandle", i.brandHandle);
       fd.append("ratio", i.ratio);
       fd.append("voType", i.voType);
+      fd.append("ttsVoice", i.ttsVoice || "Zephyr");
       fd.append("notes", i.notes);
       if (i.voType === "upload" && i.voFile) fd.append("voFile", i.voFile, i.voFile.name);
       const r = await api("/api/orders", { method: "POST", body: fd });
@@ -319,6 +324,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     },
     async aiTts(id) {
       const r = await api(`/api/admin/orders/${id}/ai/tts`, { method: "POST" });
+      if (r.ok) await refresh();
+      return r;
+    },
+    async aiVoice(id, voice) {
+      const r = await api(`/api/admin/orders/${id}/ai/voice`, jsonInit({ voice }));
       if (r.ok) await refresh();
       return r;
     },

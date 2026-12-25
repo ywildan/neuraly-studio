@@ -528,7 +528,7 @@ async function generateTts(o) {
     const res = await fetchWithTimeout(`${TTS_BASE_URL}/audio/speech`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TTS_API_KEY}` },
-      body: JSON.stringify({ model: buildTtsModel(AI_TTS_MODEL, AI_TTS_VOICE), input: ai.narrator }),
+      body: JSON.stringify({ model: buildTtsModel(AI_TTS_MODEL, GEMINI_TTS_VOICES.includes(o.ttsVoice) ? o.ttsVoice : AI_TTS_VOICE), input: ai.narrator }),
     }, 120000);
     if (!res.ok) throw new Error(await readErrorSnippet(res));
     const ct = String(res.headers.get('content-type') || '');
@@ -673,7 +673,7 @@ function publicOrder(o) {
   return {
     id: o.id, username: o.username, topic: o.topic, template: o.template,
     templateDesc: o.templateDesc || '', brandName: o.brandName || '', brandHandle: o.brandHandle || '',
-    ratio: o.ratio, voType: o.voType, voFileName: o.voFile || '', notes: o.notes || '',
+    ratio: o.ratio, voType: o.voType, ttsVoice: o.ttsVoice || (o.voType === 'tts' ? 'Zephyr' : ''), voFileName: o.voFile || '', notes: o.notes || '',
     status: o.status, createdAt: o.createdAt, claimedAt: o.claimedAt || null,
     doneAt: o.doneAt || null, refunded: !!o.refunded, creditCharged: o.creditCharged ?? o.ttsCharged ?? 0, hasResult: !!o.resultFile,
     resultExpiresAt: o.resultFile ? resultExpiresAt(o) : null, resultExpired: !!o.resultExpiredAt,
@@ -698,6 +698,7 @@ function createOrder(user, fields, files) {
   const brandHandle = String(fields.brandHandle || '').trim().slice(0, 40);
   const ratio = ['9:16', '16:9', '1:1'].includes(fields.ratio) ? fields.ratio : '9:16';
   const voType = fields.voType === 'tts' ? 'tts' : 'upload';
+  const ttsVoice = voType === 'tts' ? (GEMINI_TTS_VOICES.includes(String(fields.ttsVoice || '')) ? String(fields.ttsVoice) : 'Zephyr') : '';
   const notes = String(fields.notes || '').trim();
   if (!topic) throw Object.assign(new Error('Topik/naskah wajib diisi.'), { status: 400 });
   if (template === 'sendiri' && !templateDesc) throw Object.assign(new Error('Deskripsi template sendiri wajib diisi.'), { status: 400 });
@@ -717,7 +718,7 @@ function createOrder(user, fields, files) {
   user.credits -= creditCharged;
   const id = 'NS-' + (++db.seq);
   const order = {
-    id, username: user.username, topic, template, templateDesc, brandName, brandHandle, ratio, voType, notes,
+    id, username: user.username, topic, template, templateDesc, brandName, brandHandle, ratio, voType, ttsVoice, notes,
     status: 'menunggu', createdAt: Date.now(), voFile: null, resultFile: null, resultLink: null,
     uploadToken: null, tokenHash: null, tokenExpires: null, tokenUsed: false,
     ttsCharged: voType === 'tts' ? TTS_COST : 0, creditCharged, refunded: false,
@@ -988,7 +989,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true, id: order.id, order: publicOrder(order) });
       } catch (e) { return apiError(res, e.status || 400, e.message); }
     }
-    const apiAdminM = /^\/api\/admin\/orders\/(NS-\d+)\/(claim|fail|fallback|package|ai\/generate|ai\/research|ai\/save|ai\/tts)$/.exec(p);
+    const apiAdminM = /^\/api\/admin\/orders\/(NS-\d+)\/(claim|fail|fallback|package|ai\/generate|ai\/research|ai\/save|ai\/tts|ai\/voice)$/.exec(p);
     if (apiAdminM) {
       if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
       const o = db.orders.find(x => x.id === apiAdminM[1]);
@@ -1027,6 +1028,18 @@ const server = http.createServer(async (req, res) => {
           ai.narrator = narrator;
           ai.status = 'ready';
           ai.error = '';
+          ai.updatedAt = Date.now();
+          saveDb();
+          return sendJson(res, 200, { ok: true, order: adminOrder(o) });
+        }
+        if (action === 'ai/voice') {
+          if (o.voType !== 'tts') return apiError(res, 409, 'Order ini memakai VO upload user, pilihan suara TTS tidak berlaku.');
+          const body = await readJson(req);
+          const voice = String(body.voice || '');
+          if (!GEMINI_TTS_VOICES.includes(voice)) return apiError(res, 400, 'Suara tidak ada di daftar suara TTS yang tersedia.');
+          if (ttsJobs.has(o.id) || ai.ttsStatus === 'generating') return apiError(res, 409, 'TTS sedang dibuat, tunggu selesai sebelum ganti suara.');
+          o.ttsVoice = voice;
+          if (ai.ttsFile) ai.ttsError = 'Suara diganti setelah TTS dibuat. Buat ulang TTS agar audio memakai suara baru.';
           ai.updatedAt = Date.now();
           saveDb();
           return sendJson(res, 200, { ok: true, order: adminOrder(o) });
