@@ -109,16 +109,6 @@ export default function Dashboard() {
                       File hasil sudah dihapus dari server setelah masa simpan 30 hari. Riwayat order tetap tersimpan.
                     </p>
                   )}
-                  {o.status === "selesai" && o.hasResult && (
-                    <video
-                      className={`row-video ${o.ratio === "16:9" ? "r169" : o.ratio === "1:1" ? "r11" : ""}`}
-                      src={`/orders/${o.id}/download?inline=1#t=0.1`}
-                      controls
-                      preload="metadata"
-                      playsInline
-                      onError={(e) => { e.currentTarget.style.display = "none"; }}
-                    />
-                  )}
                 </div>
                 <span className={`badge ${STATUS_CLASS[o.status]}`}>{STATUS_LABEL[o.status]}</span>
                 <div className="acts">
