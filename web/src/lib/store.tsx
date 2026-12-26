@@ -371,6 +371,7 @@ interface Store {
   adminSetService: (on: boolean) => Promise<{ ok: boolean; serviceOn?: boolean; error?: string }>;
   refresh: () => Promise<void>;
   logout: () => Promise<void>;
+  logoutAll: () => Promise<void>;
   createOrder: (i: NewOrderInput) => Promise<Result>;
   claim: (id: string) => Promise<Result>;
   fail: (id: string) => Promise<Result>;
@@ -443,6 +444,10 @@ const jsonInit = (body: unknown): RequestInit => ({
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(body),
 });
+const newRequestId = () =>
+  typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `req-${Date.now()}-${Math.random().toString(36).slice(2, 14)}`;
 
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
@@ -458,6 +463,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [resultsStorageBytes, setResultsStorageBytes] = useState(0);
 
   const inflightRef = useRef(false);
+  // Idempotency: requestId dipertahankan untuk payload yang sama selama
+  // belum berhasil, supaya retry/klik dobel/respons hilang tidak membuat
+  // order/tagihan kedua. Payload berubah atau sukses = requestId baru.
+  const pendingOrderRef = useRef<{ key: string; id: string } | null>(null);
+  const pendingPaymentRef = useRef<{ key: string; id: string } | null>(null);
   const lastRefreshRef = useRef(0);
   const userRef = useRef<User | null>(null);
   const ordersRef = useRef<Order[]>([]);
@@ -587,8 +597,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setUser(null);
       setOrders([]);
     },
+    async logoutAll() {
+      await api("/api/auth/logout-all", { method: "POST" });
+      setUser(null);
+      setOrders([]);
+    },
     async createOrder(i) {
+      const key = JSON.stringify([
+        i.topic, i.template, i.templateDesc, i.brandName, i.brandHandle, i.ratio,
+        i.voType, i.ttsVoice || "", i.scriptSource, i.ownScript, i.notes,
+        i.voFile ? `${i.voFile.name}:${i.voFile.size}:${i.voFile.lastModified}` : "",
+      ]);
+      if (!pendingOrderRef.current || pendingOrderRef.current.key !== key) {
+        pendingOrderRef.current = { key, id: newRequestId() };
+      }
       const fd = new FormData();
+      fd.append("requestId", pendingOrderRef.current.id);
       fd.append("topic", i.topic);
       fd.append("template", i.template);
       fd.append("templateDesc", i.templateDesc);
@@ -602,7 +626,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       fd.append("notes", i.notes);
       if (i.voType === "upload" && i.voFile) fd.append("voFile", i.voFile, i.voFile.name);
       const r = await api("/api/orders", { method: "POST", body: fd });
-      if (r.ok) await refresh();
+      if (r.ok) {
+        pendingOrderRef.current = null;
+        await refresh();
+      }
       return r;
     },
     async claim(id) {
@@ -675,7 +702,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       return api("/api/payments/me");
     },
     async createPayment(quantity, promo) {
-      return api("/api/payments", jsonInit(promo ? { promo: "christmas-2026" } : { quantity }));
+      const key = promo ? "promo:christmas-2026" : `qty:${quantity}`;
+      if (!pendingPaymentRef.current || pendingPaymentRef.current.key !== key) {
+        pendingPaymentRef.current = { key, id: newRequestId() };
+      }
+      const requestId = pendingPaymentRef.current.id;
+      const r = await api(
+        "/api/payments",
+        jsonInit(promo ? { promo: "christmas-2026", requestId } : { quantity, requestId }),
+      );
+      if (r.ok) pendingPaymentRef.current = null;
+      return r;
     },
     async uploadProof(id, file) {
       const fd = new FormData();

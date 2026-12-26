@@ -70,13 +70,103 @@ const MAX_RESULT_BYTES = 200 * 1024 * 1024;
 const MAX_VO_BYTES = 50 * 1024 * 1024;
 const TOKEN_TTL_MS = 6 * 60 * 60 * 1000;
 
-for (const d of [DATA_DIR, UPLOAD_DIR, VO_DIR, RESULT_DIR, PAYMENT_DIR]) fs.mkdirSync(d, { recursive: true });
+const BACKUP_DIR = path.join(DATA_DIR, 'backups');
+for (const d of [DATA_DIR, UPLOAD_DIR, VO_DIR, RESULT_DIR, PAYMENT_DIR, BACKUP_DIR]) fs.mkdirSync(d, { recursive: true });
+try { fs.chmodSync(DATA_DIR, 0o700); fs.chmodSync(BACKUP_DIR, 0o700); } catch {}
+
+// Satu instance per DATA_DIR: dua proses berbagi db.json JSON akan saling
+// menimpa (last-write-wins). Lockfile berisi PID; lock basi (PID mati,
+// mis. sesudah restart) diambil alih, lock hidup = gagal start.
+const LOCK_FILE = path.join(DATA_DIR, '.instance.lock');
+function acquireInstanceLock() {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const fd = fs.openSync(LOCK_FILE, 'wx', 0o600);
+      fs.writeSync(fd, String(process.pid));
+      fs.fsyncSync(fd);
+      fs.closeSync(fd);
+      const release = () => {
+        try {
+          if (fs.readFileSync(LOCK_FILE, 'utf8').trim() === String(process.pid)) fs.unlinkSync(LOCK_FILE);
+        } catch {}
+      };
+      process.on('exit', release);
+      for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { release(); process.exit(0); });
+      return;
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      let pid = NaN;
+      try { pid = parseInt(fs.readFileSync(LOCK_FILE, 'utf8').trim(), 10); } catch {}
+      let alive = false;
+      if (Number.isInteger(pid) && pid > 0 && pid !== process.pid) {
+        try { process.kill(pid, 0); alive = true; } catch (err) { alive = err.code === 'EPERM'; }
+      }
+      if (alive) {
+        console.error(`FATAL: instance lain (PID ${pid}) sudah memakai DATA_DIR ini. Menolak start agar db.json tidak saling tertimpa.`);
+        process.exit(1);
+      }
+      try { fs.unlinkSync(LOCK_FILE); } catch {}
+    }
+  }
+  console.error('FATAL: tidak bisa mengambil lock instance DATA_DIR. Menolak start.');
+  process.exit(1);
+}
+acquireInstanceLock();
 
 // ---------- DB ----------
 let db;
+let lastDbBackupAt = 0;
+function fsyncDir(dir) {
+  try { const fd = fs.openSync(dir, 'r'); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); } } catch {}
+}
+// Backup rotasi db.json (mode 0600, di DATA_DIR/backups di luar web root),
+// maksimal 10 salinan terbaru. Dipanggil saat start dan sebelum save
+// berkala (throttle 1 menit) supaya saveDb yang sering tidak membanjiri disk.
+function backupDb(force) {
+  const now = Date.now();
+  if (!force && now - lastDbBackupAt < 60 * 1000) return;
+  if (!fs.existsSync(DB_FILE)) return;
+  try {
+    const stamp = new Date(now).toISOString().replace(/[:.]/g, '-');
+    const dest = path.join(BACKUP_DIR, `db-${stamp}.json`);
+    fs.copyFileSync(DB_FILE, dest);
+    fs.chmodSync(dest, 0o600);
+    fsyncDir(BACKUP_DIR);
+    lastDbBackupAt = now;
+    const files = fs.readdirSync(BACKUP_DIR).filter(f => /^db-.*\.json$/.test(f)).sort();
+    for (const old of files.slice(0, Math.max(0, files.length - 10))) {
+      try { fs.unlinkSync(path.join(BACKUP_DIR, old)); } catch {}
+    }
+  } catch (e) { console.error('Backup db.json gagal:', e.message); }
+}
 function loadDb() {
-  try { db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); }
-  catch { db = { users: [], orders: [], sessions: {}, seq: 1000 }; }
+  let raw = null;
+  try { raw = fs.readFileSync(DB_FILE, 'utf8'); }
+  catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+    // File belum ada = instalasi baru, bukan kerusakan.
+    db = { users: [], orders: [], sessions: {}, seq: 1000 };
+  }
+  if (raw !== null) {
+    try {
+      db = JSON.parse(raw);
+      if (!db || typeof db !== 'object' || !Array.isArray(db.users) || !Array.isArray(db.orders)
+        || !db.sessions || typeof db.sessions !== 'object' || Array.isArray(db.sessions)) {
+        throw new Error('struktur db.json tidak valid');
+      }
+    } catch (e) {
+      // DB korup TIDAK boleh diam-diam menjadi kosong lalu tertimpa permanen:
+      // karantina salinannya dan gagal start dengan log keras. Pulihkan dari
+      // DATA_DIR/backups/db-*.json terbaru (salin menjadi db.json) lalu start.
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const quarantine = path.join(DATA_DIR, `db.json.corrupt-${stamp}`);
+      try { fs.copyFileSync(DB_FILE, quarantine); fs.chmodSync(quarantine, 0o600); } catch {}
+      console.error(`FATAL: db.json korup/tidak terbaca (${e.message}). Salinan karantina: ${quarantine}. Server menolak start agar data tidak tertimpa kosong. Pulihkan dari backup di ${BACKUP_DIR} lalu start ulang.`);
+      process.exit(1);
+    }
+    try { fs.chmodSync(DB_FILE, 0o600); } catch {}
+    backupDb(true);
+  }
   if (!db.sessions) db.sessions = {};
   if (!Array.isArray(db.auditLog)) db.auditLog = [];
   if (!Array.isArray(db.deviceClaims)) db.deviceClaims = [];
@@ -92,9 +182,16 @@ function loadDb() {
   if (!Number.isInteger(db.campaignSeq)) db.campaignSeq = 1000;
 }
 function saveDb() {
-  const tmp = DB_FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
+  backupDb(false);
+  const tmp = `${DB_FILE}.tmp-${process.pid}`;
+  const fd = fs.openSync(tmp, 'w', 0o600);
+  try {
+    fs.writeSync(fd, JSON.stringify(db, null, 2));
+    fs.fsyncSync(fd);
+  } finally { fs.closeSync(fd); }
   fs.renameSync(tmp, DB_FILE);
+  try { fs.chmodSync(DB_FILE, 0o600); } catch {}
+  fsyncDir(DATA_DIR);
 }
 loadDb();
 
@@ -201,12 +298,33 @@ function parseCookies(req) {
   }
   return out;
 }
+// Status admin selalu mengikuti ADMIN_EMAILS env dua arah: email yang keluar
+// dari env kehilangan admin pada login/bootstrap berikutnya. Bila env kosong
+// total (kemungkinan salah konfigurasi) status lama dipertahankan agar tidak
+// terkunci keluar; isi ADMIN_EMAILS lalu restart untuk mencabut.
+function syncAdminFlag(user) {
+  if (!user || !user.email || ADMIN_EMAILS.size === 0) return false;
+  const should = ADMIN_EMAILS.has(String(user.email).trim().toLowerCase());
+  if (!!user.isAdmin === should) return false;
+  user.isAdmin = should;
+  return true;
+}
+function deleteAllSessions(username) {
+  let removed = 0;
+  for (const [key, sess] of Object.entries(db.sessions)) {
+    if (sess && sess.username === username) { delete db.sessions[key]; removed++; }
+  }
+  return removed;
+}
 function currentUser(req) {
   const token = parseCookies(req).ns_session;
   if (!token) return null;
   const sess = db.sessions[sha256(token)];
-  if (!sess || sess.expires < Date.now()) return null;
-  return findUser(sess.username) || null;
+  if (!sess) return null;
+  if (sess.expires < Date.now()) { delete db.sessions[sha256(token)]; return null; }
+  const user = findUser(sess.username) || null;
+  if (user && syncAdminFlag(user)) saveDb();
+  return user;
 }
 const cookieSecure = PUBLIC_BASE_URL.startsWith('https://') ? '; Secure' : '';
 function appendCookie(res, cookie) {
@@ -217,12 +335,12 @@ function createSession(res, username) {
   const token = crypto.randomBytes(32).toString('hex');
   db.sessions[sha256(token)] = { username, expires: Date.now() + 7 * 24 * 3600 * 1000 };
   saveDb();
-  appendCookie(res, `ns_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${7 * 24 * 3600}${cookieSecure}`);
+  appendCookie(res, `ns_session=${token}; HttpOnly; Path=/; SameSite=Strict; Max-Age=${7 * 24 * 3600}${cookieSecure}`);
 }
 function destroySession(req, res) {
   const token = parseCookies(req).ns_session;
   if (token) { delete db.sessions[sha256(token)]; saveDb(); }
-  appendCookie(res, `ns_session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${cookieSecure}`);
+  appendCookie(res, `ns_session=; HttpOnly; Path=/; SameSite=Strict; Max-Age=0${cookieSecure}`);
 }
 function googleConfigured() { return !!(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET); }
 function uniqueUsername(email) {
@@ -246,18 +364,32 @@ function upsertGoogleUser(profile, startCredits) {
   user.email = email;
   user.name = String(profile.name || '').slice(0, 80);
   user.avatar = String(profile.picture || '').slice(0, 500);
-  if (ADMIN_EMAILS.has(email)) user.isAdmin = true;
+  if (ADMIN_EMAILS.size > 0) user.isAdmin = ADMIN_EMAILS.has(email);
   user.lastLoginAt = Date.now();
   saveDb();
   return user;
 }
 
 
-// Rate limit in-memory per IP (di belakang tunnel, IP asli dari x-forwarded-for).
+// Rate limit in-memory per IP. Produksi hanya terjangkau lewat Cloudflare
+// Tunnel (server bind 127.0.0.1, cloudflared lokal): CF-Connecting-IP diisi
+// Cloudflare dan tidak bisa dipalsukan klien lewat edge, jadi header itu
+// hanya dipercaya bila koneksi datang dari loopback (cloudflared setempat).
+// X-Forwarded-For TIDAK dipakai sama sekali: entri pertamanya dikendalikan
+// klien. Di luar tunnel yang dipakai alamat soket apa adanya.
+const net = require('net');
 const rateBuckets = new Map();
+function isLoopbackAddress(addr) {
+  const a = String(addr || '').replace(/^::ffff:/, '');
+  return a === '127.0.0.1' || a === '::1' || a.startsWith('127.');
+}
 function clientIp(req) {
-  const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-  return xff || req.socket.remoteAddress || 'unknown';
+  const remote = req.socket.remoteAddress || 'unknown';
+  if (isLoopbackAddress(remote)) {
+    const cf = String(req.headers['cf-connecting-ip'] || '').trim();
+    if (net.isIP(cf)) return cf;
+  }
+  return remote;
 }
 function rateLimit(key, max, windowMs) {
   const now = Date.now();
@@ -321,6 +453,7 @@ function streamBodyToTemp(req, limit, timeoutMs) {
 }
 let activeResultUploads = 0;
 const resultUploadLocks = new Set();
+const proofUploadLocks = new Set();
 // Parser multipart sederhana: mengembalikan { fields:{}, files:{name:{filename,contentType,data}} }
 function parseMultipart(buf, contentType) {
   const m = /boundary=(?:"([^"]+)"|([^;]+))/.exec(contentType || '');
@@ -1427,8 +1560,44 @@ function adminOrder(o) {
   };
 }
 async function readJson(req) {
+  // API JSON wajib Content-Type application/json: form cross-site sederhana
+  // (text/plain/urlencoded) tidak bisa memalsukannya tanpa preflight CORS.
+  const ct = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (ct !== 'application/json') {
+    throw Object.assign(new Error('Content-Type harus application/json.'), { status: 415 });
+  }
   const buf = await readBody(req, 1024 * 1024);
   try { return JSON.parse(buf.toString('utf8') || '{}'); } catch { return {}; }
+}
+// CSRF: semua POST yang membawa cookie sesi wajib Origin dari situs sendiri.
+// Ini menutup form/fetch dari situs asing maupun subdomain sibling
+// (*.neuraly.web.id adalah same-site bagi cookie Lax/Strict, tetapi Origin-nya
+// berbeda dan ditolak di sini). POST tanpa cookie sesi (webhook GitHub
+// ber-HMAC, upload hasil bertoken dari curl arena) tidak kena gerbang ini.
+const ALLOWED_ORIGINS = (() => {
+  const set = new Set();
+  try { set.add(new URL(PUBLIC_BASE_URL).origin); } catch {}
+  // Origin localhost hanya untuk pengembangan lokal (PUBLIC_BASE_URL lokal),
+  // tidak pernah diterima di produksi https.
+  if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(PUBLIC_BASE_URL)) {
+    set.add(`http://localhost:${PORT}`);
+    set.add(`http://127.0.0.1:${PORT}`);
+  }
+  return set;
+})();
+function csrfRejected(req, p) {
+  if (req.method !== 'POST') return false;
+  if (p === '/hooks/github') return false;
+  if (!parseCookies(req).ns_session) return false;
+  const origin = String(req.headers.origin || '').trim();
+  if (origin) return !ALLOWED_ORIGINS.has(origin);
+  // Tanpa Origin: terima hanya bila Referer dari situs sendiri (browser lama
+  // pada form legacy). Fetch/form modern selalu mengirim Origin pada POST.
+  const referer = String(req.headers.referer || '').trim();
+  if (referer) {
+    try { return !ALLOWED_ORIGINS.has(new URL(referer).origin); } catch { return true; }
+  }
+  return true;
 }
 function apiError(res, status, msg) { return sendJson(res, status, { ok: false, error: msg }); }
 
@@ -1629,8 +1798,7 @@ async function analyzeProof(pay, buf, filePath) {
   const accountState = accountFound ? 'hijau' : accountTailFound ? 'kuning' : text ? 'merah' : 'kuning';
   const dateState = dateFound == null ? 'kuning' : dateFound >= pay.createdAt - 86400000 && dateFound <= pay.expiresAt + 86400000 ? 'hijau' : 'merah';
   const status = duplicate ? 'dobel' : amountState === 'hijau' && accountState !== 'merah' ? 'match' : amountState === 'merah' || accountState === 'merah' ? 'beda' : 'tak-terbaca';
-  pay.proofHash = proofHash;
-  pay.analysis = {
+  const analysis = {
     status, method, analyzedAt: Date.now(),
     amount: { state: amountState, expected: pay.totalAmount, found: amounts.slice(0, 8) },
     account: { state: accountState, expectedTail: account.slice(-4), foundFull: !!accountFound, foundTail: !!accountTailFound },
@@ -1639,7 +1807,9 @@ async function analyzeProof(pay, buf, filePath) {
     duplicateOf: duplicate ? duplicate.id : '',
     textChars: text.length,
   };
-  return pay.analysis;
+  // Tidak memutasi pay: pemanggil memasang hash+analisis hanya sesudah
+  // memastikan status tagihan tidak berubah selama parse/OCR (race bukti).
+  return { proofHash, analysis };
 }
 // ---------- Notifikasi bot Telegram (internal admin) ----------
 // Prinsip: kegagalan Telegram tidak pernah menggagalkan transaksi. Kirim
@@ -1797,8 +1967,36 @@ function telegramCampaignText(sub) {
     'Status: Menunggu',
   ].join('\n');
 }
-// Buat order dari fields+files terparse. Mengembalikan order atau melempar {status,message}.
-function createOrder(user, fields, files, ip) {
+// Buat order dari fields+files terparse. Mengembalikan {order, already}
+// atau melempar {status,message}. Idempotency: requestId dari client per
+// aksi submit; pengiriman ulang dengan payload sama mengembalikan order
+// yang sama tanpa potong kredit/kuota lagi (termasuk saat respons pertama
+// hilang), requestId sama dengan payload beda ditolak 409.
+function orderRequestHash(fields, files) {
+  const vo = files && files.voFile && files.voFile.data && files.voFile.data.length
+    ? sha256(files.voFile.data) : '';
+  return sha256(JSON.stringify([
+    String(fields.topic || ''), String(fields.template || ''), String(fields.templateDesc || ''),
+    String(fields.brandName || ''), String(fields.brandHandle || ''), String(fields.ratio || ''),
+    String(fields.voType || ''), String(fields.ttsVoice || ''), String(fields.scriptSource || ''),
+    String(fields.ownScript || ''), String(fields.notes || ''), vo,
+  ]));
+}
+function createOrder(user, fields, files, ip, opts) {
+  const requireRequestId = !opts || opts.requireRequestId !== false;
+  let requestId = String(fields.requestId || '').trim();
+  if (!requestId && !requireRequestId) requestId = 'legacy-' + crypto.randomBytes(12).toString('hex');
+  if (!/^[A-Za-z0-9_-]{8,80}$/.test(requestId)) {
+    throw Object.assign(new Error('requestId tidak valid, muat ulang halaman lalu coba lagi.'), { status: 400 });
+  }
+  const requestHash = orderRequestHash(fields, files);
+  const existingOrder = db.orders.find(o => o.username === user.username && o.requestId === requestId);
+  if (existingOrder) {
+    if (existingOrder.requestHash !== requestHash) {
+      throw Object.assign(new Error('requestId ini sudah dipakai untuk order dengan isi berbeda. Muat ulang halaman lalu coba lagi.'), { status: 409 });
+    }
+    return { order: existingOrder, already: true };
+  }
   if (db.serviceOn === false) throw Object.assign(new Error('Layanan sedang tutup sementara dan tidak menerima order baru. Order yang sudah berjalan tetap diproses.'), { status: 503 });
   const gate = orderGate();
   if (!gate.schedule.inSession) {
@@ -1846,7 +2044,7 @@ function createOrder(user, fields, files, ip) {
   user.credits -= creditCharged;
   const id = 'NS-' + (++db.seq);
   const order = {
-    id, username: user.username, topic, template, templateDesc, brandName, brandHandle, ratio, voType, ttsVoice, scriptSource, ownScript, notes,
+    id, username: user.username, requestId, requestHash, topic, template, templateDesc, brandName, brandHandle, ratio, voType, ttsVoice, scriptSource, ownScript, notes,
     status: 'menunggu', createdAt: Date.now(), voFile: null, resultFile: null, resultLink: null,
     uploadToken: null, tokenHash: null, tokenExpires: null, tokenUsed: false,
     ttsCharged: voType === 'tts' ? TTS_COST : 0, creditCharged, refunded: false,
@@ -1867,7 +2065,7 @@ function createOrder(user, fields, files, ip) {
   db.orders.push(order);
   saveDb();
   queueTelegramNotification(`order:${order.id}:baru`, telegramOrderText(order, user));
-  return order;
+  return { order, already: false };
 }
 function claimOrder(o) {
   if (o.status === 'menunggu') {
@@ -2020,10 +2218,14 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 202, { ok: true, deploy: 'started' });
     }
     if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'neuraly-studio', orders: db.orders.length });
-    const requestHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(':')[0].toLowerCase();
+    const requestHost = String((isLoopbackAddress(req.socket.remoteAddress) ? req.headers['x-forwarded-host'] : '') || req.headers.host || '').split(':')[0].toLowerCase();
     if ((requestHost === 'neuraly.web.id' || requestHost === 'www.neuraly.web.id') && PUBLIC_HOST !== requestHost) {
       res.writeHead(308, { Location: PUBLIC_BASE_URL + req.url });
       return res.end();
+    }
+    if (csrfRejected(req, p)) {
+      if (p.startsWith('/api/')) return apiError(res, 403, 'Permintaan ditolak: asal (Origin) tidak dikenal.');
+      return errorPage(res, null, 403, 'Permintaan ditolak: asal (Origin) tidak dikenal.');
     }
     // Ban terpusat: akun diblokir tidak bisa memakai endpoint user mana pun
     // kecuali bootstrap (untuk menampilkan status blokir) dan logout.
@@ -2189,9 +2391,9 @@ const server = http.createServer(async (req, res) => {
       if (banned && target.username === user.username) return apiError(res, 400, 'Admin tidak bisa memblokir akun sendiri.');
       if (banned && target.isAdmin) return apiError(res, 400, 'Akun admin tidak bisa diblokir dari panel ini.');
       target.banned = banned;
-      // Sesi lama tidak dihapus supaya bootstrap/order bisa membalas pesan
-      // blokir yang jelas; semua jalur user memeriksa flag banned.
-      auditLog(banned ? 'user_ban' : 'user_unban', target.username, user.username, reason || (banned ? 'Diblokir dari panel admin.' : 'Blokir dicabut dari panel admin.'));
+      // Ban mencabut semua sesi target seketika di semua perangkat.
+      const revokedSessions = banned ? deleteAllSessions(target.username) : 0;
+      auditLog(banned ? 'user_ban' : 'user_unban', target.username, user.username, (reason || (banned ? 'Diblokir dari panel admin.' : 'Blokir dicabut dari panel admin.')) + (banned ? ` ${revokedSessions} sesi dicabut.` : ''));
       saveDb();
       return sendJson(res, 200, { ok: true, user: adminUserView(target) });
     }
@@ -2290,13 +2492,20 @@ const server = http.createServer(async (req, res) => {
       destroySession(req, res);
       return sendJson(res, 200, { ok: true });
     }
+    if (p === '/api/auth/logout-all' && req.method === 'POST') {
+      if (!user) return apiError(res, 401, 'Silakan masuk dulu.');
+      const revoked = deleteAllSessions(user.username);
+      saveDb();
+      appendCookie(res, `ns_session=; HttpOnly; Path=/; SameSite=Strict; Max-Age=0${cookieSecure}`);
+      return sendJson(res, 200, { ok: true, revokedSessions: revoked });
+    }
     if (p === '/api/orders' && req.method === 'POST') {
       if (!user) return apiError(res, 401, 'Silakan masuk dulu.');
       if (user.banned) return apiError(res, 403, 'Akun ini diblokir dan tidak bisa membuat order. Hubungi pengelola bila ini keliru.');
       const { fields, files } = await parseForm(req, MAX_VO_BYTES + 1024 * 1024);
       try {
-        const order = createOrder(user, fields, files, clientIp(req));
-        return sendJson(res, 200, { ok: true, id: order.id, order: publicOrder(order) });
+        const { order, already } = createOrder(user, fields, files, clientIp(req));
+        return sendJson(res, 200, { ok: true, already: !!already, id: order.id, order: publicOrder(order) });
       } catch (e) { return apiError(res, e.status || 400, e.message); }
     }
 
@@ -2310,8 +2519,18 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/payments' && req.method === 'POST') {
       if (!user) return apiError(res, 401, 'Silakan masuk dulu.');
       if (user.banned) return apiError(res, 403, 'Akun ini diblokir dan tidak bisa membeli kredit.');
-      if (!paymentReady()) return apiError(res, 503, 'Pembayaran sedang disiapkan dan belum bisa dipakai.');
       const body = await readJson(req);
+      // Idempotency tagihan: requestId wajib per aksi; replay payload sama
+      // mengembalikan tagihan yang sama tanpa kuota/kode unik baru.
+      const payRequestId = String(body.requestId || '').trim();
+      if (!/^[A-Za-z0-9_-]{8,80}$/.test(payRequestId)) return apiError(res, 400, 'requestId tidak valid, muat ulang halaman lalu coba lagi.');
+      const payRequestHash = sha256(JSON.stringify([String(body.promo || ''), body.promo ? '' : Number(body.quantity)]));
+      const existingPay = (db.payments || []).find(x => x.username === user.username && x.requestId === payRequestId);
+      if (existingPay) {
+        if (existingPay.requestHash !== payRequestHash) return apiError(res, 409, 'requestId ini sudah dipakai untuk tagihan dengan isi berbeda. Muat ulang halaman lalu coba lagi.');
+        return sendJson(res, 200, { ok: true, already: true, payment: publicPayment(existingPay) });
+      }
+      if (!paymentReady()) return apiError(res, 503, 'Pembayaran sedang disiapkan dan belum bisa dipakai.');
       // Promo Christmas paket tetap: harga dan kredit ditentukan server,
       // quantity dari client diabaikan untuk tagihan promo.
       const isPromo = body.promo === PROMO_CHRISTMAS.id;
@@ -2346,7 +2565,7 @@ const server = http.createServer(async (req, res) => {
       const settings = paymentSettings();
       db.paymentSeq = (db.paymentSeq || 1000) + 1;
       const pay = {
-        id: 'PAY-' + db.paymentSeq, username: user.username, quantity, credits: isPromo ? PROMO_CHRISTMAS.credits : quantity * 10,
+        id: 'PAY-' + db.paymentSeq, username: user.username, requestId: payRequestId, requestHash: payRequestHash, quantity, credits: isPromo ? PROMO_CHRISTMAS.credits : quantity * 10,
         promo: isPromo ? PROMO_CHRISTMAS.id : '',
         baseAmount, uniqueCode, totalAmount: baseAmount + uniqueCode,
         bankName: settings.bankName, accountNumber: settings.accountNumber, accountName: settings.accountName,
@@ -2412,23 +2631,50 @@ const server = http.createServer(async (req, res) => {
       if (!pay || pay.username !== user.username) return apiError(res, 404, 'Tagihan tidak ditemukan.');
       if (pay.status !== 'menunggu') return apiError(res, 409, 'Tagihan ini sudah tidak menunggu pembayaran.');
       if (!rateLimit('proof:' + user.username, 10, 60 * 60 * 1000)) return apiError(res, 429, 'Terlalu banyak upload bukti dalam sejam. Coba lagi nanti.');
-      const { files } = await parseForm(req, MAX_PROOF_BYTES + 1024 * 1024);
-      const f = files.proof;
-      if (!f || !f.data.length) return apiError(res, 400, 'Pilih file bukti transfer dulu.');
-      if (f.data.length > MAX_PROOF_BYTES) return apiError(res, 413, 'Bukti transfer maksimal 5 MB.');
-      const detected = detectProofType(f.data);
-      if (!detected) return apiError(res, 400, 'Bukti harus gambar JPG, PNG, WebP, atau PDF asli.');
-      const fileName = pay.id + '-' + crypto.randomBytes(12).toString('hex') + detected.ext;
-      fs.writeFileSync(path.join(PAYMENT_DIR, fileName), f.data);
-      if (pay.proofFile) { try { fs.unlinkSync(path.join(PAYMENT_DIR, path.basename(pay.proofFile))); } catch {} }
-      pay.proofFile = fileName;
-      pay.proofType = detected.type;
-      pay.proofUploadedAt = Date.now();
-      pay.proofCount = (pay.proofCount || 0) + 1;
-      await analyzeProof(pay, f.data, path.join(PAYMENT_DIR, fileName));
-      saveDb();
-      queueTelegramNotification(`payment:${pay.id}:bukti:${pay.proofCount}`, telegramProofText(pay));
-      return sendJson(res, 200, { ok: true, payment: publicPayment(pay) });
+      // Kunci per tagihan: upload paralel untuk tagihan sama ditolak 409
+      // agar file/hash/analisis tidak saling menimpa tidak konsisten.
+      if (proofUploadLocks.has(pay.id)) return apiError(res, 409, 'Upload bukti lain untuk tagihan ini sedang berjalan. Tunggu sebentar lalu coba lagi.');
+      proofUploadLocks.add(pay.id);
+      const proofCountBefore = pay.proofCount || 0;
+      let newFilePath = null;
+      try {
+        const { files } = await parseForm(req, MAX_PROOF_BYTES + 1024 * 1024);
+        const f = files.proof;
+        if (!f || !f.data.length) return apiError(res, 400, 'Pilih file bukti transfer dulu.');
+        if (f.data.length > MAX_PROOF_BYTES) return apiError(res, 413, 'Bukti transfer maksimal 5 MB.');
+        const detected = detectProofType(f.data);
+        if (!detected) return apiError(res, 400, 'Bukti harus gambar JPG, PNG, WebP, atau PDF asli.');
+        const fileName = pay.id + '-' + crypto.randomBytes(12).toString('hex') + detected.ext;
+        newFilePath = path.join(PAYMENT_DIR, fileName);
+        fs.writeFileSync(newFilePath, f.data);
+        // Analisis memakai salinan konteks (proofType sementara) tanpa
+        // memutasi pay sebelum commit.
+        const probe = { ...pay, proofType: detected.type };
+        const { proofHash, analysis } = await analyzeProof(probe, f.data, newFilePath);
+        // Cek ulang sesudah parse+OCR: admin bisa menolak/menyetujui atau
+        // tagihan kedaluwarsa di tengah upload. Bila berubah, file baru
+        // dihapus dan tidak ada hasProof/notifikasi yang tertinggal.
+        expirePayments();
+        if (pay.status !== 'menunggu' || (pay.proofCount || 0) !== proofCountBefore) {
+          try { fs.unlinkSync(newFilePath); } catch {}
+          newFilePath = null;
+          return apiError(res, 409, 'Status tagihan berubah selama upload. Muat ulang halaman untuk melihat status terbaru.');
+        }
+        if (pay.proofFile) { try { fs.unlinkSync(path.join(PAYMENT_DIR, path.basename(pay.proofFile))); } catch {} }
+        pay.proofFile = fileName;
+        pay.proofType = detected.type;
+        pay.proofUploadedAt = Date.now();
+        pay.proofCount = proofCountBefore + 1;
+        pay.proofHash = proofHash;
+        pay.analysis = analysis;
+        newFilePath = null;
+        saveDb();
+        queueTelegramNotification(`payment:${pay.id}:bukti:${pay.proofCount}`, telegramProofText(pay));
+        return sendJson(res, 200, { ok: true, payment: publicPayment(pay) });
+      } finally {
+        proofUploadLocks.delete(pay.id);
+        if (newFilePath) { try { fs.unlinkSync(newFilePath); } catch {} }
+      }
     }
     // ---- Pembayaran kredit admin ----
     if (p === '/api/admin/payments' && req.method === 'GET') {
@@ -2980,6 +3226,7 @@ const server = http.createServer(async (req, res) => {
       return sendHtml(res, 200, layout('Order baru', user, `<div class="page-head"><div><span class="kicker">Order baru</span><h1>Tulis ordermu.</h1></div></div><div class="card form-block">
       <p class="muted">Saldo ${user.credits} kredit · maks ${MAX_ACTIVE} order aktif · generate video ${VIDEO_COST} kredit, TTS server +${TTS_COST} kredit.</p>
       <form method="post" action="/order" enctype="multipart/form-data">
+        <input type="hidden" name="requestId" value="${crypto.randomBytes(16).toString('hex')}">
         <div class="field"><label>Topik / naskah</label><textarea name="topic" required maxlength="4000" placeholder="Contoh: Fakta unik tentang kopi, gaya santai, 45 detik..."></textarea></div>
         <div class="field"><label>Template</label>
           <label class="radio"><input type="radio" name="template" value="andalan" checked><span><b>Creative Suite Reimagined: Bold Creative Editorial</b> <span class="badge b-selesai">andalan</span><br><span class="muted">Template editorial universal untuk kanal apa pun — nama kanal di video mengikuti kolom branding di bawah. Shorts 9:16 1080×1920 60FPS, 50 sampai 65 detik mengikuti VO, motion-design editorial 2D (mockup/kartu dummy bergerak mengikuti narasi, bukan slideshow/3D), headline display besar saja tanpa subtitle penuh & tanpa progress bar, alur lima bagian dari pembuka sampai ajakan subscribe.</span></span></label>
@@ -3010,7 +3257,10 @@ const server = http.createServer(async (req, res) => {
       if (user.banned) return errorPage(res, user, 403, 'Akun ini diblokir dan tidak bisa membuat order.');
       const { fields, files } = await parseForm(req, MAX_VO_BYTES + 1024 * 1024);
       try {
-        createOrder(user, fields, files, clientIp(req));
+        // Form legacy lama tanpa requestId tetap diterima (digenerate server,
+        // tanpa perlindungan replay); form baru membawa requestId per render
+        // sehingga submit dobel/refresh tidak membuat order kedua.
+        createOrder(user, fields, files, clientIp(req), { requireRequestId: false });
         return redirect(res, '/dashboard');
       } catch (e) { return errorPage(res, user, e.status || 400, e.message); }
     }
