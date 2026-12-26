@@ -191,9 +191,13 @@ TEMPLATE_DESC.andalan = TEMPLATE_ANDALAN_DESC;
 
 function parseCookies(req) {
   const out = {};
-  for (const part of String(req.headers.cookie || '').split(';')) {
+  // Cookie rusak (mis. % atau %E0%A4%A) tidak boleh mematikan proses:
+  // decodeURIComponent melempar URIError, jadi tiap cookie di-try sendiri
+  // dan yang rusak diabaikan. Header raksasa dipotong agar murah diproses.
+  for (const part of String(req.headers.cookie || '').slice(0, 16384).split(';')) {
     const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i <= 0) continue;
+    try { out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); } catch { /* abaikan cookie rusak */ }
   }
   return out;
 }
@@ -395,12 +399,12 @@ table{width:100%;border-collapse:collapse;margin-top:16px}th,td{padding:12px 10p
 </body></html>`;
 }
 function sendHtml(res, status, html) {
-  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(html);
 }
 function redirect(res, to) { res.writeHead(303, { Location: to }); res.end(); }
 function sendJson(res, status, obj) {
-  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(obj));
 }
 function errorPage(res, user, status, msg) {
@@ -513,7 +517,9 @@ async function fetchWithTimeout(url, options, timeoutMs) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...options, signal: ctrl.signal });
+    // Redirect tidak diikuti: provider yang membalas 3xx ke alamat lain
+    // (termasuk internal VM) menjadi error, bukan SSRF POST.
+    return await fetch(url, { ...options, redirect: 'manual', signal: ctrl.signal });
   } catch (err) {
     if (err && err.name === 'AbortError') throw new Error(`Timeout ${Math.round(timeoutMs / 1000)} detik menghubungi layanan AI/search.`);
     throw err;
@@ -553,7 +559,8 @@ async function readProviderError(res, providerLabel) {
     if (!msg) msg = cleanErrorText(text);
     const modelNotFound = isModelNotFoundText(msg) || isModelNotFoundText(text.slice(0, 500));
     let head;
-    if (res.status === 404) head = `HTTP 404 \u2014 endpoint/model tidak ditemukan${where}`;
+    if (res.status >= 300 && res.status < 400) head = `HTTP ${res.status} \u2014 redirect provider ditolak${where}`;
+    else if (res.status === 404) head = `HTTP 404 \u2014 endpoint/model tidak ditemukan${where}`;
     else if (res.status === 401 || res.status === 403) head = `HTTP ${res.status} \u2014 API key ditolak/tidak berizin${where}`;
     else if (res.status === 400 && modelNotFound) head = `HTTP 400 \u2014 model tidak ditemukan${where}`;
     else head = `HTTP ${res.status}${where}`;
@@ -732,7 +739,7 @@ function textAiFallbackable(err) {
   // 404 endpoint/model dan 401/403 key adalah masalah konfigurasi provider
   // itu, bukan permintaan kita: pindah provider, tanpa cooldown panjang
   // agar perbaikan env langsung terasa pada job berikut.
-  return st === 429 || st >= 500 || st === 404 || st === 401 || st === 403;
+  return st === 429 || st >= 500 || st === 404 || st === 401 || st === 403 || (st >= 300 && st < 400);
 }
 function recordProviderResult(provider, ok, err) {
   const st = aiProviderState(provider.id);
@@ -1178,7 +1185,7 @@ function publicResults(o) {
   return ensureResults(o).map(r => ({
     version: r.version, doneAt: r.doneAt, expiresAt: r.expiresAt,
     hasFile: !!r.file && !r.expiredAt, expired: !resultAlive(r),
-    link: r.link || '', revisionId: r.revisionId || null,
+    link: resultAlive(r) ? (r.link || '') : '', revisionId: r.revisionId || null,
   })).sort((a, b) => b.version - a.version);
 }
 function resultsStorageBytes() {
@@ -1536,9 +1543,18 @@ function extractPdfText(buf) {
   let text = '';
   const streamRe = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
   let m;
-  while ((m = streamRe.exec(raw))) {
+  let streams = 0;
+  // Batas anti zip-bomb: maks 50 stream, tiap stream mengembang maks 1 MB,
+  // total teks maks 200 ribu karakter. Stream yang melewati batas dilewati.
+  while ((m = streamRe.exec(raw)) && streams < 50 && text.length < 200000) {
+    streams += 1;
     let chunk = Buffer.from(m[1], 'latin1');
-    try { chunk = zlib.inflateSync(chunk); } catch { /* stream tidak terkompresi */ }
+    try { chunk = zlib.inflateSync(chunk, { maxOutputLength: 1000000 }); }
+    catch (e) {
+      if (e && (e.code === 'ERR_BUFFER_TOO_LARGE' || /maxOutputLength|too large/i.test(String(e.message || '')))) continue;
+      /* stream tidak terkompresi: pakai apa adanya bila tidak raksasa */
+      if (chunk.length > 1000000) continue;
+    }
     const content = chunk.toString('latin1');
     const tjRe = /\((?:\\.|[^\\)])*\)\s*Tj/g;
     let t;
@@ -1551,7 +1567,7 @@ function extractPdfText(buf) {
       text += parts.map(x => x.slice(1, -1).replace(/\\([()\\])/g, '$1')).join('') + '\n';
     }
   }
-  return text.trim();
+  return text.slice(0, 200000).trim();
 }
 function ocrImageText(filePath) {
   return new Promise(resolve => {
@@ -1898,18 +1914,23 @@ function cleanupExpiredResults() {
   let removed = 0;
   for (const o of db.orders) {
     for (const r of ensureResults(o)) {
-      if (!r.file || r.expiredAt || r.expiresAt > now) continue;
-      const file = path.join(RESULT_DIR, path.basename(r.file));
-      try { if (fs.existsSync(file)) fs.unlinkSync(file); } catch {}
-      if (o.resultFile === r.file) o.resultFile = null;
+      if (r.expiredAt || r.expiresAt > now || (!r.file && !r.link)) continue;
+      if (r.file) {
+        const file = path.join(RESULT_DIR, path.basename(r.file));
+        try { if (fs.existsSync(file)) fs.unlinkSync(file); } catch {}
+        if (o.resultFile === r.file) o.resultFile = null;
+      }
+      // Link hasil eksternal ikut dicabut dari data saat masa simpan lewat.
+      if (r.link && o.resultLink === r.link) o.resultLink = null;
       r.file = null;
+      r.link = null;
       r.expiredAt = now;
       removed += 1;
     }
     const latest = latestResult(o);
     if (latest && !resultAlive(latest, now) && o.status === 'selesai' && !o.resultExpiredAt) o.resultExpiredAt = now;
   }
-  if (removed) { saveDb(); console.log(`Retensi hasil: ${removed} file video versi melewati 30 hari dihapus.`); }
+  if (removed) { saveDb(); console.log(`Retensi hasil: ${removed} hasil versi melewati 30 hari dihapus/dicabut.`); }
   return removed;
 }
 cleanupExpiredResults();
@@ -1934,8 +1955,19 @@ const publicAssetCache = {};
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
-  const user = currentUser(req);
+  let user = null;
+  // Header keamanan dasar semua respons; Cache-Control khusus (aset publik,
+  // shell SPA) menimpa no-store lewat writeHead masing-masing.
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Cache-Control', 'no-store');
+  if (PUBLIC_BASE_URL.startsWith('https://')) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
   try {
+    user = currentUser(req);
     if (p === '/assets/style.css' && req.method === 'GET') {
       const cssFile = path.join(__dirname, 'public', 'style.css');
       if (fs.existsSync(cssFile)) {
@@ -1992,6 +2024,20 @@ const server = http.createServer(async (req, res) => {
     if ((requestHost === 'neuraly.web.id' || requestHost === 'www.neuraly.web.id') && PUBLIC_HOST !== requestHost) {
       res.writeHead(308, { Location: PUBLIC_BASE_URL + req.url });
       return res.end();
+    }
+    // Ban terpusat: akun diblokir tidak bisa memakai endpoint user mana pun
+    // kecuali bootstrap (untuk menampilkan status blokir) dan logout.
+    // Endpoint token upload/VO dan health bukan endpoint sesi user.
+    if (user && user.banned
+      && p !== '/api/bootstrap' && p !== '/api/auth/logout' && p !== '/logout'
+      && p !== '/api/health'
+      && !/^\/api\/orders\/NS-\d+(\/revisions\/[^/]+)?\/(result|vo)$/.test(p)
+      && (p.startsWith('/api/')
+        || ['/dashboard', '/order/new', '/order'].includes(p)
+        || /^\/orders\/NS-\d+\/download$/.test(p)
+        || p === '/admin' || p.startsWith('/admin/'))) {
+      if (p.startsWith('/api/')) return apiError(res, 403, 'Akun ini diblokir. Hubungi pengelola bila ini keliru.');
+      return errorPage(res, null, 403, 'Akun ini diblokir. Hubungi pengelola bila ini keliru.');
     }
     if (p === '/api/queue/public' && req.method === 'GET') {
       res.setHeader('Cache-Control', 'no-store');
@@ -2487,19 +2533,16 @@ const server = http.createServer(async (req, res) => {
         const updates = await telegramApi('getUpdates', { limit: 20, timeout: 0 });
         const list = Array.isArray(updates) ? updates : [];
         let found = null;
-        // Utamakan update /start terbaru; bila tidak ada, chat terbaru apa pun.
+        // Hanya /start yang diterima: pesan asing apa pun tidak boleh
+        // menjadi chat tujuan notifikasi.
         for (let i = list.length - 1; i >= 0 && !found; i--) {
           const msg = list[i] && (list[i].message || list[i].edited_message || list[i].channel_post);
-          if (msg && msg.chat && msg.chat.id != null && String(msg.text || '').trim().startsWith('/start')) found = msg;
-        }
-        for (let i = list.length - 1; i >= 0 && !found; i--) {
-          const msg = list[i] && (list[i].message || list[i].edited_message || list[i].channel_post || list[i].my_chat_member);
-          if (msg && msg.chat && msg.chat.id != null) found = msg;
+          if (msg && msg.chat && msg.chat.id != null && /^\/start(@\w+)?(\s|$)/.test(String(msg.text || '').trim())) found = msg;
         }
         if (!found) {
           return sendJson(res, 200, {
             ok: false,
-            error: 'Belum ada update masuk ke bot. Buka bot Telegram-nya, tekan Start (atau kirim /start), lalu tekan Deteksi lagi. Update lama yang sudah kedaluwarsa tidak terbaca.',
+            error: 'Belum ada /start masuk ke bot. Buka bot Telegram-nya, tekan Start (atau kirim /start di chat/grup tujuan), lalu tekan Deteksi lagi. Pesan biasa tidak diterima dan update lama yang sudah kedaluwarsa tidak terbaca.',
             telegram: telegramStatusView(),
           });
         }
@@ -2508,7 +2551,7 @@ const server = http.createServer(async (req, res) => {
         db.telegramSettings = { ...db.telegramSettings, chatId, updatedBy: user.username, updatedAt: Date.now() };
         auditLog('telegram_detect', 'telegram', user.username, `Chat ID Telegram terdeteksi dari update Start dan disimpan (…${chatId.slice(-4)}${chatName ? ', ' + chatName : ''}).`);
         saveDb();
-        return sendJson(res, 200, { ok: true, detectedName: chatName, telegram: telegramStatusView() });
+        return sendJson(res, 200, { ok: true, detectedName: chatName, detectedChatIdMasked: '…' + chatId.slice(-4), telegram: telegramStatusView() });
       } catch (err) {
         return sendJson(res, 200, { ok: false, error: sanitizeTelegramError(err, v.botToken), telegram: telegramStatusView() });
       }
@@ -2918,7 +2961,7 @@ const server = http.createServer(async (req, res) => {
       const rows = mine.map(o => {
         const pos = queuePosition(o);
         const result = o.status === 'selesai'
-          ? (o.resultFile ? `<a href="/orders/${o.id}/download">Unduh MP4</a>` : o.resultLink ? `<a href="${esc(o.resultLink)}" target="_blank" rel="noopener">Buka hasil</a>` : '-')
+          ? (o.resultFile ? `<a href="/orders/${o.id}/download">Unduh MP4</a>` : (o.resultLink && resultAlive(latestResult(o))) ? `<a href="${esc(o.resultLink)}" target="_blank" rel="noopener">Buka hasil</a>` : '-')
           : '-';
         return `<article class="card order"><div><div class="o-top"><span class="o-title">${o.id}</span><span class="badge b-${o.status}">${STATUS_LABEL[o.status]}</span></div>
         <p style="margin:10px 0">${esc(o.topic.slice(0, 110))}${o.topic.length > 110 ? '…' : ''}</p>
@@ -3043,7 +3086,7 @@ const server = http.createServer(async (req, res) => {
         <p><b>Rasio:</b> ${esc(o.ratio)} · <b>VO:</b> ${o.voType === 'tts' ? `TTS server (${o.ttsCharged} kredit, dieksekusi admin)` : 'upload user'}${o.voFile ? ` · <a href="/admin/vo/${o.id}">Unduh VO user</a>` : ''}</p>
         <p><b>Branding:</b> ${o.brandName ? `${esc(o.brandName)}${o.brandHandle ? ` (${esc(o.brandHandle)})` : ''}` : 'tanpa brand (pojok layar bersih)'}</p>
         <p><b>Catatan:</b> ${esc(o.notes || '-')}</p>
-        ${o.resultLink ? `<p><b>Link hasil:</b> <a href="${esc(o.resultLink)}" target="_blank" rel="noopener">${esc(o.resultLink)}</a></p>` : ''}
+        ${o.resultLink && resultAlive(latestResult(o)) ? `<p><b>Link hasil:</b> <a href="${esc(o.resultLink)}" target="_blank" rel="noopener">${esc(o.resultLink)}</a></p>` : ''}
       </div>
       ${o.status === 'menunggu' ? `<form method="post" action="/admin/claim/${o.id}" style="margin-top:16px"><button class="btn" type="submit">Klaim & kerjakan (status → diproses)</button></form>` : ''}
       ${pkg}
@@ -3072,6 +3115,7 @@ const server = http.createServer(async (req, res) => {
       const { fields } = await parseForm(req, 1024 * 1024);
       const o = db.orders.find(x => x.id === fallbackM[1]);
       if (!o) return errorPage(res, user, 404, 'Order tidak ditemukan.');
+      if (o.status !== 'diproses') return errorPage(res, user, 409, 'Link hasil hanya bisa dipasang saat order diproses.');
       const link = String(fields.link || '').trim();
       if (!/^https?:\/\//.test(link)) return errorPage(res, user, 400, 'Link harus diawali http:// atau https://');
       o.resultLink = link;
