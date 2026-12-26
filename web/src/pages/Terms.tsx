@@ -64,35 +64,42 @@ const SECTIONS: { title: string; body: string[] }[] = [
     ],
   },
   {
-    title: "8. Order gagal dan pengembalian kredit",
+    title: "8. Masa simpan data dan hapus akun",
+    body: [
+      "Masa simpan: file video hasil dan voice-over 30 hari sejak order selesai; bukti pembayaran beserta hasil pembacaan otomatisnya 90 hari sejak pembayaran diputuskan atau tagihan kedaluwarsa; teks order, riset, dan narator 180 hari sejak order selesai atau gagal; kiriman campaign 180 hari; catatan pencegahan kredit gratis berulang (hash perangkat dan hash IP) 90 hari; sesi masuk yang kedaluwarsa dibuang. Sesudah masa itu data terkait dihapus atau dianonimkan dari server, sedangkan catatan transaksi minimum yang teranonim dapat dipertahankan untuk pembukuan.",
+      "Kamu dapat menghapus akunmu sendiri dari dashboard dengan konfirmasi mengetik HAPUS. Penghapusan menganonimkan identitasmu, menghapus sesi dan file pribadimu, dan tidak dapat dibatalkan; kredit yang tersisa ikut hilang dan tidak dapat diuangkan. Akun pengelola tidak dapat dihapus lewat jalur ini.",
+    ],
+  },
+  {
+    title: "9. Order gagal dan pengembalian kredit",
     body: [
       "Jika order dinyatakan gagal oleh sistem, kredit yang terpotong untuk order itu dikembalikan penuh ke saldo akunmu satu kali. Pengembalian dilakukan dalam bentuk kredit, bukan uang.",
       "Order yang sudah selesai dan file hasilnya tersedia tidak dapat dibatalkan atau dikembalikan kreditnya. Jika hasil tidak dapat diunduh karena gangguan dari sisi kami sebelum masa simpan berakhir, hubungi pengelola agar dibantu atau kredit dikembalikan sesuai keadaan.",
     ],
   },
   {
-    title: "9. Larangan penggunaan",
+    title: "10. Larangan penggunaan",
     body: [
       "Kamu dilarang memakai layanan ini untuk konten yang melanggar hukum, menipu, menyesatkan secara berbahaya, mengandung ujaran kebencian atau pelecehan, pornografi, kekerasan ekstrem, perjudian ilegal, atau melanggar hak cipta, merek, privasi, dan hak lain milik pihak lain.",
       "Kamu juga dilarang menyalahgunakan layanan, termasuk menyerang atau membebani server, mencoba mengakses akun atau order orang lain, mengambil kredit dengan cara curang, memakai bukti pembayaran palsu, dan mengakali batas order aktif. Order atau akun yang melanggar dapat ditolak, dihentikan, dibatasi, atau diblokir sehingga tidak bisa masuk dan membuat order, tanpa pengembalian kredit untuk order yang melanggar.",
     ],
   },
   {
-    title: "10. Ketersediaan layanan",
+    title: "11. Ketersediaan layanan",
     body: [
       "Layanan disediakan sebagaimana adanya dan dapat berubah, dibatasi, atau dihentikan sewaktu-waktu, termasuk karena pemeliharaan atau gangguan penyedia infrastruktur dan layanan pendukung. Kami berusaha menjaga layanan tetap berjalan, tetapi tidak menjamin layanan selalu tersedia tanpa gangguan.",
       "Fitur, template, pilihan suara, dan batas pemakaian dapat ditambah, diubah, atau dihentikan. Perubahan penting pada syarat ini akan ditampilkan di halaman ini dengan tanggal pembaruan terbaru.",
     ],
   },
   {
-    title: "11. Batas tanggung jawab",
+    title: "12. Batas tanggung jawab",
     body: [
       "Sejauh diizinkan hukum yang berlaku, tanggung jawab kami atas kerugian yang timbul dari penggunaan layanan dibatasi pada kredit yang terpotong untuk order yang menjadi sumber masalah. Kami tidak bertanggung jawab atas kerugian tidak langsung, kehilangan keuntungan, kehilangan data di luar file hasil yang masih dalam masa simpan, atau akibat publikasi video olehmu.",
       "Ketentuan ini tidak membatasi tanggung jawab yang menurut hukum tidak dapat dibatasi.",
     ],
   },
   {
-    title: "12. Kontak",
+    title: "13. Kontak",
     body: [
       "Untuk pertanyaan tentang order, kredit, atau syarat ini, hubungi pengelola Neuraly Studio melalui kanal resmi tempat kamu mengenal layanan ini, dengan menyebut email akun dan nomor order bila ada. Jangan kirim kata sandi atau kunci akses apa pun melalui pesan.",
     ],
@@ -109,7 +116,7 @@ export default function Terms() {
         </div>
       </div>
       <article className="terms">
-        <p className="muted">Berlaku sejak 25 Desember 2026. Terakhir diperbarui 25 Desember 2026.</p>
+        <p className="muted">Berlaku sejak 25 Desember 2026. Terakhir diperbarui 26 Desember 2026.</p>
         {SECTIONS.map((s) => (
           <section key={s.title}>
             <h2>{s.title}</h2>

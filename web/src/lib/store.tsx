@@ -461,7 +461,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [paymentReady, setPaymentReady] = useState(false);
   const [promoChristmas, setPromoChristmas] = useState<PromoChristmas | null>(null);
   const [serviceOn, setServiceOn] = useState(true);
-  const [orderOpen, setOrderOpen] = useState(true);
+  const [orderOpen, setOrderOpen] = useState(false); // tertutup sampai bootstrap membuktikan terbuka
   const [serviceSchedule, setServiceSchedule] = useState<ServiceSchedule | null>(null);
   const [resultsStorageBytes, setResultsStorageBytes] = useState(0);
 

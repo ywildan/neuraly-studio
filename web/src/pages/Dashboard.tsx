@@ -161,6 +161,34 @@ export default function Dashboard() {
           })}
         </div>
       )}
+      {!user.isAdmin && (
+        <section style={{ marginTop: 48 }}>
+          <h2 className="h3" style={{ marginBottom: 10 }}>Hapus akun</h2>
+          <p className="muted" style={{ fontSize: 14, maxWidth: 640 }}>
+            Menghapus akun menganonimkan identitasmu, menghapus sesi dan file pribadimu, dan tidak dapat
+            dibatalkan. Kredit yang tersisa ikut hilang. Catatan transaksi minimum yang teranonim dapat
+            dipertahankan untuk pembukuan.
+          </p>
+          <button
+            className="btn btn-sm btn-ghost"
+            type="button"
+            onClick={async () => {
+              const ketik = window.prompt("Ketik HAPUS untuk menghapus akunmu secara permanen:");
+              if (ketik !== "HAPUS") return;
+              const res = await fetch("/api/account/delete", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ confirm: "HAPUS" }),
+              });
+              if (res.ok) window.location.href = "/";
+              else window.alert("Penghapusan akun gagal. Coba lagi atau hubungi pengelola.");
+            }}
+          >
+            Hapus akun saya
+          </button>
+        </section>
+      )}
     </Page>
   );
 }
