@@ -14,6 +14,7 @@ const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 const VO_DIR = path.join(UPLOAD_DIR, 'vo');
 const RESULT_DIR = path.join(UPLOAD_DIR, 'results');
 const PAYMENT_DIR = path.join(UPLOAD_DIR, 'payments');
+const TMP_UPLOAD_DIR = path.join(DATA_DIR, 'tmp-uploads');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || 'https://studio.neuraly.web.id').replace(/\/+$/, '');
 const BUY_CREDIT_FORM_URL = (() => { const v = String(process.env.BUY_CREDIT_FORM_URL || '').trim(); return /^https:\/\//.test(v) ? v : ''; })();
@@ -69,9 +70,14 @@ const MAX_ACTIVE = 3;
 const MAX_RESULT_BYTES = 200 * 1024 * 1024;
 const MAX_VO_BYTES = 50 * 1024 * 1024;
 const TOKEN_TTL_MS = 6 * 60 * 60 * 1000;
+const AI_MAX_FAIL_ATTEMPTS = 5;
+const FREE_CREDIT_IP_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+const UPLOAD_QUOTA_BYTES = Math.max(100 * 1024 * 1024, parseInt(process.env.UPLOAD_QUOTA_BYTES || String(8 * 1024 * 1024 * 1024), 10) || 8 * 1024 * 1024 * 1024);
+// Pengecualian loopback provider HANYA untuk pengembangan/tes lokal eksplisit.
+const PROVIDER_ALLOW_LOOPBACK = process.env.PROVIDER_ALLOW_LOOPBACK_HTTP === '1';
 
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
-for (const d of [DATA_DIR, UPLOAD_DIR, VO_DIR, RESULT_DIR, PAYMENT_DIR, BACKUP_DIR]) fs.mkdirSync(d, { recursive: true });
+for (const d of [DATA_DIR, UPLOAD_DIR, VO_DIR, RESULT_DIR, PAYMENT_DIR, BACKUP_DIR, TMP_UPLOAD_DIR]) fs.mkdirSync(d, { recursive: true });
 try { fs.chmodSync(DATA_DIR, 0o700); fs.chmodSync(BACKUP_DIR, 0o700); } catch {}
 
 // Satu instance per DATA_DIR: dua proses berbagi db.json JSON akan saling
@@ -170,6 +176,11 @@ function loadDb() {
   if (!db.sessions) db.sessions = {};
   if (!Array.isArray(db.auditLog)) db.auditLog = [];
   if (!Array.isArray(db.deviceClaims)) db.deviceClaims = [];
+  if (!Array.isArray(db.freeCreditClaims)) {
+    // Migrasi: klaim perangkat lama dianggap klaim kredit gratis pertama
+    // (hash IP format lama tetap dicocokkan selama jendela 30 hari).
+    db.freeCreditClaims = db.deviceClaims.map(c => ({ username: c.username, at: c.at || 0, ipHash: c.ipHash || '', legacy: true }));
+  }
   if (typeof db.serviceOn !== 'boolean') db.serviceOn = true;
   if (!db.telegramSettings || typeof db.telegramSettings !== 'object') db.telegramSettings = {};
   if (!db.aiProviderStatus || typeof db.aiProviderStatus !== 'object') db.aiProviderStatus = {};
@@ -259,7 +270,7 @@ function adminUserView(u) {
     orderCount: db.orders.filter(o => o.username === u.username).length,
     createdAt: u.createdAt || null, lastLoginAt: u.lastLoginAt || null,
     deviceFlag: !!u.deviceFlag, deviceSharedWith: u.deviceSharedWith || [],
-    freeCreditDenied: !!u.freeCreditDenied,
+    freeCreditDenied: !!u.freeCreditDenied, freeCreditDeniedReason: u.freeCreditDeniedReason || '',
     deviceClaimAt: (db.deviceClaims.find(c => c.username === u.username) || {}).at || null,
     signupIpHash: u.signupIpHash || '', lastIpHash: u.lastIpHash || '',
     sameIpWith: u.lastIpHash ? db.users.filter(x => x.username !== u.username && x.lastIpHash === u.lastIpHash).map(x => x.username) : [],
@@ -393,11 +404,23 @@ function clientIp(req) {
 }
 function rateLimit(key, max, windowMs) {
   const now = Date.now();
-  const arr = (rateBuckets.get(key) || []).filter(t => now - t < windowMs);
-  if (arr.length >= max) { rateBuckets.set(key, arr); return false; }
-  arr.push(now); rateBuckets.set(key, arr);
-  if (rateBuckets.size > 5000) { for (const [k, v] of rateBuckets) if (!v.some(t => now - t < windowMs)) rateBuckets.delete(k); }
+  // Tiap bucket menyimpan jendelanya sendiri: cleanup tidak boleh mereset
+  // bucket jendela panjang (mis. 24 jam) hanya karena jendela pemicu pendek.
+  let bucket = rateBuckets.get(key);
+  if (!bucket || bucket.windowMs !== windowMs) bucket = { windowMs, hits: bucket ? bucket.hits : [] };
+  bucket.hits = bucket.hits.filter(t => now - t < windowMs);
+  if (bucket.hits.length >= max) { rateBuckets.set(key, bucket); return false; }
+  bucket.hits.push(now); rateBuckets.set(key, bucket);
+  if (rateBuckets.size > 5000) {
+    for (const [k, v] of rateBuckets) if (!v.hits.some(t => now - t < v.windowMs)) rateBuckets.delete(k);
+  }
   return true;
+}
+function rateLimitPeek(key, max, windowMs) {
+  const bucket = rateBuckets.get(key);
+  if (!bucket) return true;
+  const now = Date.now();
+  return bucket.hits.filter(t => now - t < windowMs).length < max;
 }
 const NEW_ACCOUNT_MS = 24 * 60 * 60 * 1000;
 const MAX_ACTIVE_NEW = 1;
@@ -406,13 +429,47 @@ const MAX_ACTIVE_NEW = 1;
 // server hanya menyimpan hash-nya. Akun lain di perangkat/browser yang sama
 // tidak mendapat kredit gratis dan ditandai untuk ditinjau manual (tidak ada
 // blokir otomatis). IP hanya sinyal pendukung (hash), bukan dasar penolakan.
-const ipHashOf = ip => sha256('ns-ip:' + String(ip || '')).slice(0, 16);
-function deviceDecision(cookieValue, isAdmin) {
-  if (isAdmin) return { grantFree: true, flag: false, sharedWith: [], claim: null };
+// Hash IP diperkuat HMAC dengan secret persisten server (file mode 0600 di
+// DATA_DIR, dibuat otomatis, bukan key provider dan tidak perlu env baru).
+// Hash lama format sha256 prefix tetap dicocokkan untuk klaim lama selama
+// jendela berjalan; nilai baru tidak bisa di-brute-force dari ruang IPv4.
+const IP_HASH_SECRET = (() => {
+  const file = path.join(DATA_DIR, '.ip-hash-secret');
+  try {
+    const existing = fs.readFileSync(file, 'utf8').trim();
+    if (/^[a-f0-9]{64}$/.test(existing)) return existing;
+  } catch {}
+  const secret = crypto.randomBytes(32).toString('hex');
+  try { fs.writeFileSync(file, secret, { mode: 0o600 }); fs.chmodSync(file, 0o600); } catch {}
+  return secret;
+})();
+const ipHashOf = ip => crypto.createHmac('sha256', IP_HASH_SECRET).update('ns-ip:' + String(ip || '')).digest('hex').slice(0, 32);
+const legacyIpHashOf = ip => sha256('ns-ip:' + String(ip || '')).slice(0, 16);
+// Kredit gratis awal hanya bila perangkat belum pernah klaim DAN IP
+// tepercaya (CF-Connecting-IP via tunnel, Batch B) belum klaim kredit
+// gratis dalam 30 hari. Ganti/hapus cookie saja tidak cukup lagi.
+// Trade-off NAT bersama (kantor/kampus/Wi-Fi publik): pengguna sah kedua
+// dari IP yang sama dalam 30 hari masuk saldo 0 + badge alasan IP sama,
+// tanpa blokir login; admin bisa menambah kredit manual dari panel.
+// Akun lama tidak pernah dihukum aturan ini.
+function deviceDecision(cookieValue, isAdmin, ip) {
+  if (isAdmin) return { grantFree: true, flag: false, sharedWith: [], claim: null, reason: null };
   const hash = cookieValue ? sha256(String(cookieValue)) : null;
   const claim = hash ? db.deviceClaims.find(c => c.hash === hash) : null;
-  if (claim) return { grantFree: false, flag: true, sharedWith: [claim.username], claim };
-  return { grantFree: true, flag: false, sharedWith: [], claim: null };
+  if (claim) return { grantFree: false, flag: true, sharedWith: [claim.username], claim, reason: 'perangkat' };
+  if (ip) {
+    const hashes = new Set([ipHashOf(ip), legacyIpHashOf(ip)]);
+    const cutoff = Date.now() - FREE_CREDIT_IP_WINDOW_MS;
+    const ipClaim = (db.freeCreditClaims || []).find(c => c.ipHash && hashes.has(c.ipHash) && (c.at || 0) >= cutoff);
+    if (ipClaim) return { grantFree: false, flag: true, sharedWith: [ipClaim.username], claim: null, reason: 'ip' };
+  }
+  return { grantFree: true, flag: false, sharedWith: [], claim: null, reason: null };
+}
+function recordFreeCreditClaim(username, ip) {
+  if (!Array.isArray(db.freeCreditClaims)) db.freeCreditClaims = [];
+  db.freeCreditClaims.push({ username, at: Date.now(), ipHash: ip ? ipHashOf(ip) : '' });
+  const cutoff = Date.now() - FREE_CREDIT_IP_WINDOW_MS;
+  db.freeCreditClaims = db.freeCreditClaims.filter(c => (c.at || 0) >= cutoff).slice(-2000);
 }
 function recordDeviceClaim(cookieValue, username, ip) {
   const hash = sha256(String(cookieValue));
@@ -420,23 +477,35 @@ function recordDeviceClaim(cookieValue, username, ip) {
     db.deviceClaims.push({ hash, username, at: Date.now(), ipHash: ipHashOf(ip) });
   }
 }
-function readBody(req, limit) {
+function declaredTooLarge(req, limit) {
+  const declared = parseInt(req.headers['content-length'] || '', 10);
+  return Number.isFinite(declared) && declared > limit;
+}
+function readBody(req, limit, timeoutMs) {
   return new Promise((resolve, reject) => {
-    const chunks = []; let size = 0;
+    if (declaredTooLarge(req, limit)) {
+      reject(Object.assign(new Error('Body terlalu besar'), { status: 413 })); req.destroy(); return;
+    }
+    const chunks = []; let size = 0, done = false;
+    const timer = setTimeout(() => {
+      if (done) return; done = true; req.destroy();
+      reject(Object.assign(new Error('Upload timeout'), { status: 408 }));
+    }, timeoutMs || 30000);
     req.on('data', c => {
+      if (done) return;
       size += c.length;
-      if (size > limit) { reject(Object.assign(new Error('Body terlalu besar'), { status: 413 })); req.destroy(); return; }
+      if (size > limit) { done = true; clearTimeout(timer); reject(Object.assign(new Error('Body terlalu besar'), { status: 413 })); req.destroy(); return; }
       chunks.push(c);
     });
-    req.on('end', () => resolve(Buffer.concat(chunks)));
-    req.on('error', reject);
+    req.on('end', () => { if (!done) { done = true; clearTimeout(timer); resolve(Buffer.concat(chunks)); } });
+    req.on('error', err => { if (!done) { done = true; clearTimeout(timer); reject(err); } });
   });
 }
 
 // Stream body ke file temp di disk (bukan memori) dengan batas ukuran + timeout.
-function streamBodyToTemp(req, limit, timeoutMs) {
+function streamBodyToTemp(req, limit, timeoutMs, destDir) {
   return new Promise((resolve, reject) => {
-    const tmp = path.join(RESULT_DIR, '.upload-' + crypto.randomBytes(12).toString('hex') + '.tmp');
+    const tmp = path.join(destDir || RESULT_DIR, '.upload-' + crypto.randomBytes(12).toString('hex') + '.tmp');
     const ws = fs.createWriteStream(tmp);
     let size = 0, done = false;
     const fail = (err) => { if (done) return; done = true; clearTimeout(timer); ws.destroy(); fs.unlink(tmp, () => {}); reject(err); };
@@ -454,6 +523,51 @@ function streamBodyToTemp(req, limit, timeoutMs) {
 let activeResultUploads = 0;
 const resultUploadLocks = new Set();
 const proofUploadLocks = new Set();
+// Konkurensi upload pengguna (VO/bukti): global maks 4, per pengguna 1.
+// Slot diambil SEBELUM body dibaca; penuh = 429 cepat tanpa menampung body.
+let activeUserUploads = 0;
+const userUploadActive = new Set();
+function acquireUserUpload(username) {
+  if (activeUserUploads >= 4 || userUploadActive.has(username)) return null;
+  activeUserUploads++; userUploadActive.add(username);
+  let released = false;
+  return () => { if (!released) { released = true; activeUserUploads--; userUploadActive.delete(username); } };
+}
+// Kuota disk total folder upload (cache 60 detik agar tidak walk tiap request).
+let uploadBytesCache = { at: 0, bytes: 0 };
+function uploadsTotalBytes() {
+  const now = Date.now();
+  if (now - uploadBytesCache.at < 60000) return uploadBytesCache.bytes;
+  let total = 0;
+  const walk = dir => {
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) walk(full);
+      else { try { total += fs.statSync(full).size; } catch {} }
+    }
+  };
+  walk(UPLOAD_DIR);
+  uploadBytesCache = { at: now, bytes: total };
+  return total;
+}
+function uploadQuotaExceeded(declaredBytes) {
+  return uploadsTotalBytes() + Math.max(0, declaredBytes || 0) > UPLOAD_QUOTA_BYTES;
+}
+// Sweeper file temp yatim (crash di tengah upload): .upload-*.tmp > 1 jam.
+function sweepTempUploads() {
+  const cutoff = Date.now() - 60 * 60 * 1000;
+  for (const dir of [TMP_UPLOAD_DIR, RESULT_DIR]) {
+    let names = [];
+    try { names = fs.readdirSync(dir); } catch { continue; }
+    for (const name of names) {
+      if (!/^\.upload-[a-f0-9]+\.tmp$/.test(name)) continue;
+      const full = path.join(dir, name);
+      try { if (fs.statSync(full).mtimeMs < cutoff) fs.unlinkSync(full); } catch {}
+    }
+  }
+}
 // Parser multipart sederhana: mengembalikan { fields:{}, files:{name:{filename,contentType,data}} }
 function parseMultipart(buf, contentType) {
   const m = /boundary=(?:"([^"]+)"|([^;]+))/.exec(contentType || '');
@@ -484,6 +598,154 @@ function parseMultipart(buf, contentType) {
     pos = next;
   }
   return { fields, files };
+}
+// Parser multipart berbasis offset file temp: body besar tidak pernah
+// dimuat utuh ke RAM. Mengembalikan fields + files {filename, contentType,
+// size, tmpPath, offset, length}; pemanggil menyalin irisan file ke tujuan
+// (copyFileSlice) atau membaca irisan kecil (readFileSlice, maks bukti 5 MB).
+function parseMultipartOffsets(filePath, contentType) {
+  const m = /boundary=(?:"([^"]+)"|([^;]+))/.exec(contentType || '');
+  if (!m) throw Object.assign(new Error('multipart boundary tidak ditemukan'), { status: 400 });
+  const boundary = Buffer.from('--' + (m[1] || m[2]).trim());
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const fileSize = fs.fstatSync(fd).size;
+    const positions = [];
+    let buf = Buffer.alloc(0);
+    let base = 0; // offset absolut buf[0]
+    let readPos = 0;
+    const CHUNK = 1024 * 1024;
+    while (readPos < fileSize || buf.length) {
+      if (readPos < fileSize) {
+        const chunk = Buffer.alloc(Math.min(CHUNK, fileSize - readPos));
+        const n = fs.readSync(fd, chunk, 0, chunk.length, readPos);
+        readPos += n;
+        buf = Buffer.concat([buf, chunk.subarray(0, n)]);
+      }
+      let idx = buf.indexOf(boundary);
+      if (idx === -1) {
+        if (readPos >= fileSize) break;
+        const keep = Math.min(buf.length, boundary.length - 1);
+        base += buf.length - keep;
+        buf = buf.subarray(buf.length - keep);
+        continue;
+      }
+      positions.push(base + idx);
+      const advance = idx + boundary.length;
+      base += advance;
+      buf = buf.subarray(advance);
+    }
+    const fields = {}, files = {};
+    const readSlice = (offset, length) => {
+      const out = Buffer.alloc(length);
+      let got = 0;
+      while (got < length) {
+        const n = fs.readSync(fd, out, got, length - got, offset + got);
+        if (!n) break;
+        got += n;
+      }
+      return out.subarray(0, got);
+    };
+    for (let i = 0; i + 1 < positions.length; i++) {
+      let start = positions[i] + boundary.length;
+      const segEnd = positions[i + 1];
+      if (segEnd - start < 4) continue;
+      const head2 = readSlice(start, 2);
+      if (head2[0] === 45 && head2[1] === 45) break; // -- penutup
+      if (head2[0] === 13 && head2[1] === 10) start += 2;
+      const headerProbe = readSlice(start, Math.min(65536, segEnd - start));
+      const headerEndRel = headerProbe.indexOf('\r\n\r\n');
+      if (headerEndRel === -1) continue;
+      const header = headerProbe.subarray(0, headerEndRel).toString('utf8');
+      const dataStart = start + headerEndRel + 4;
+      let dataEnd = segEnd;
+      if (dataEnd - dataStart >= 2) {
+        const tail = readSlice(dataEnd - 2, 2);
+        if (tail[0] === 13 && tail[1] === 10) dataEnd -= 2;
+      }
+      const nameM = /name="([^"]+)"/.exec(header);
+      const fileM = /filename="([^"]*)"/.exec(header);
+      const typeM = /content-type:\s*([^\r\n]+)/i.exec(header);
+      if (!nameM) continue;
+      const length = Math.max(0, dataEnd - dataStart);
+      if (fileM && fileM[1]) {
+        files[nameM[1]] = {
+          filename: fileM[1], contentType: typeM ? typeM[1].trim() : '',
+          size: length, tmpPath: filePath, offset: dataStart, length,
+        };
+      } else if (!fileM) {
+        if (length > 65536) throw Object.assign(new Error('Field form terlalu besar'), { status: 413 });
+        fields[nameM[1]] = readSlice(dataStart, length).toString('utf8');
+      }
+    }
+    return { fields, files };
+  } finally { fs.closeSync(fd); }
+}
+function readFileSlice(file, maxBytes) {
+  const length = Math.min(file.length, maxBytes || file.length);
+  const fd = fs.openSync(file.tmpPath, 'r');
+  try {
+    const out = Buffer.alloc(length);
+    let got = 0;
+    while (got < length) {
+      const n = fs.readSync(fd, out, got, length - got, file.offset + got);
+      if (!n) break;
+      got += n;
+    }
+    return out.subarray(0, got);
+  } finally { fs.closeSync(fd); }
+}
+function copyFileSlice(file, destPath) {
+  const inFd = fs.openSync(file.tmpPath, 'r');
+  const outFd = fs.openSync(destPath, 'w', 0o600);
+  try {
+    const chunk = Buffer.alloc(1024 * 1024);
+    let done = 0;
+    while (done < file.length) {
+      const n = fs.readSync(inFd, chunk, 0, Math.min(chunk.length, file.length - done), file.offset + done);
+      if (!n) break;
+      fs.writeSync(outFd, chunk, 0, n);
+      done += n;
+    }
+    fs.fsyncSync(outFd);
+    return done;
+  } finally { fs.closeSync(inFd); fs.closeSync(outFd); }
+}
+function hashFileSlice(file) {
+  const hash = crypto.createHash('sha256');
+  const fd = fs.openSync(file.tmpPath, 'r');
+  try {
+    const chunk = Buffer.alloc(1024 * 1024);
+    let done = 0;
+    while (done < file.length) {
+      const n = fs.readSync(fd, chunk, 0, Math.min(chunk.length, file.length - done), file.offset + done);
+      if (!n) break;
+      hash.update(chunk.subarray(0, n));
+      done += n;
+    }
+  } finally { fs.closeSync(fd); }
+  return hash.digest('hex');
+}
+// Form besar (VO/bukti): stream ke temp dulu, parse berbasis offset.
+// Pemanggil WAJIB cleanup() sesudah selesai (menghapus file temp).
+async function parseFormStreaming(req, limit, timeoutMs) {
+  const ct = req.headers['content-type'] || '';
+  if (declaredTooLarge(req, limit)) {
+    req.destroy();
+    throw Object.assign(new Error('Body terlalu besar'), { status: 413 });
+  }
+  if (!ct.includes('multipart/form-data')) {
+    const parsed = await parseForm(req, Math.min(limit, 1024 * 1024));
+    return { ...parsed, cleanup: () => {} };
+  }
+  const { tmp } = await streamBodyToTemp(req, limit, timeoutMs || 5 * 60 * 1000, TMP_UPLOAD_DIR);
+  try {
+    const parsed = parseMultipartOffsets(tmp, ct);
+    return { ...parsed, cleanup: () => fs.unlink(tmp, () => {}) };
+  } catch (e) {
+    fs.unlink(tmp, () => {});
+    throw e;
+  }
 }
 async function parseForm(req, limit) {
   const ct = req.headers['content-type'] || '';
@@ -583,7 +845,7 @@ function publicQueue(includeOrders) {
 // Substatus di order.ai hanya untuk panel admin; publicOrder tidak memuatnya.
 function defaultAi() {
   return {
-    status: 'idle', narrator: '', attempts: 0, error: '', updatedAt: null,
+    status: 'idle', narrator: '', attempts: 0, failAttempts: 0, error: '', updatedAt: null,
     provider: '', providerModel: '', providerNote: '', providerAttempts: 0, providerLog: [],
     research: { status: 'idle', query: '', sources: [], error: '', updatedAt: null },
     researchAttempts: 0,
@@ -646,7 +908,106 @@ function ttsAiMissing() {
   if (!AI_TTS_VOICE) m.push('AI_TTS_VOICE');
   return m;
 }
+// Validasi base URL semua provider keluar (AI teks/search/TTS/models/
+// Telegram): wajib https publik. Localhost/IP privat/loopback/link-local/
+// metadata/mapped/trailing-dot/rebinding literal ditolak agar key+prompt
+// tidak bocor ke internal dan SSRF tidak terbuka. Pengecualian loopback
+// hanya bila PROVIDER_ALLOW_LOOPBACK_HTTP=1 (dev/tes lokal eksplisit).
+function ipv4Private(host) {
+  const parts = host.split('.').map(Number);
+  if (parts.length !== 4 || parts.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+  const [a, b] = parts;
+  return a === 0 || a === 10 || a === 127 || a >= 224
+    || (a === 100 && b >= 64 && b <= 127)
+    || (a === 169 && b === 254)
+    || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && (b === 168 || b === 0))
+    || (a === 198 && (b === 18 || b === 19 || b === 51))
+    || (a === 203 && b === 0);
+}
+function providerHostBlocked(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return 'host kosong';
+  if (host.endsWith('.')) return 'host trailing-dot ditolak';
+  if (host === 'localhost' || host.endsWith('.localhost')) return 'localhost ditolak';
+  if (host === 'metadata.google.internal' || host === 'metadata.google' || host.startsWith('metadata.')) return 'host metadata ditolak';
+  if (host.endsWith('.internal') || host.endsWith('.local') || host.endsWith('.home.arpa')) return 'host internal ditolak';
+  // Rebinding literal: 127.0.0.1.nip.io / 10-0-0-1.sslip.io dan sejenisnya.
+  if (/(^|[.-])\d{1,3}([.-]\d{1,3}){3}([.-]|$)/.test(host) && !/^\d+\.\d+\.\d+\.\d+$/.test(host)) return 'host rebinding literal ditolak';
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) return ipv4Private(host) ? 'IP privat/reserved ditolak' : null;
+  if (host.includes(':')) {
+    const h = host;
+    if (h === '::1' || h === '::') return 'IPv6 loopback ditolak';
+    if (/^fe[89ab]/.test(h)) return 'IPv6 link-local ditolak';
+    if (/^f[cd]/.test(h)) return 'IPv6 privat ditolak';
+    if (h.startsWith('ff')) return 'IPv6 multicast ditolak';
+    if (h.startsWith('2001:db8')) return 'IPv6 dokumentasi ditolak';
+    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(h);
+    if (mapped) return ipv4Private(mapped[1]) ? 'IPv6 mapped privat ditolak' : null;
+    const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(h);
+    if (mappedHex) {
+      const v4 = [parseInt(mappedHex[1], 16) >> 8, parseInt(mappedHex[1], 16) & 255,
+        parseInt(mappedHex[2], 16) >> 8, parseInt(mappedHex[2], 16) & 255].join('.');
+      return ipv4Private(v4) ? 'IPv6 mapped privat ditolak' : null;
+    }
+    return null;
+  }
+  if (!host.includes('.')) return 'host tanpa domain ditolak';
+  return null;
+}
+function isLoopbackHost(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  return host === 'localhost' || host.endsWith('.localhost') || host === '::1'
+    || /^127\.\d+\.\d+\.\d+$/.test(host) || host === '::ffff:127.0.0.1';
+}
+function validateProviderUrl(raw) {
+  let u;
+  try { u = new URL(String(raw || '')); } catch { return { ok: false, error: 'URL provider tidak valid.' }; }
+  if (u.username || u.password) return { ok: false, error: 'URL provider tidak boleh memuat kredensial.' };
+  const loopback = isLoopbackHost(u.hostname);
+  if (loopback && PROVIDER_ALLOW_LOOPBACK) {
+    if (!['http:', 'https:'].includes(u.protocol)) return { ok: false, error: 'URL provider harus http/https.' };
+    return { ok: true, url: u };
+  }
+  if (u.protocol !== 'https:') return { ok: false, error: 'Base URL provider wajib https (http hanya loopback dev eksplisit).' };
+  const blocked = providerHostBlocked(u.hostname);
+  if (blocked) return { ok: false, error: `Base URL provider tidak aman: ${blocked}.` };
+  return { ok: true, url: u };
+}
+// Baca respons provider dengan cap stream: melewati cap = error, body
+// dibatalkan, tidak OOM/disk penuh walau provider kompromi.
+async function readResponseCapped(res, limit, label) {
+  const declared = parseInt(res.headers.get('content-length') || '', 10);
+  if (Number.isFinite(declared) && declared > limit) {
+    try { await res.body.cancel(); } catch {}
+    throw Object.assign(new Error(`Respons ${label || 'provider'} terlalu besar (melewati ${Math.round(limit / 1024 / 1024)} MB), ditolak.`), { responseTooLarge: true });
+  }
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > limit) throw Object.assign(new Error(`Respons ${label || 'provider'} terlalu besar, ditolak.`), { responseTooLarge: true });
+    return buf;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > limit) {
+      try { await reader.cancel(); } catch {}
+      throw Object.assign(new Error(`Respons ${label || 'provider'} terlalu besar (melewati ${Math.round(limit / 1024 / 1024)} MB), ditolak.`), { responseTooLarge: true });
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks);
+}
+async function readResponseTextCapped(res, limit, label) {
+  return (await readResponseCapped(res, limit, label)).toString('utf8');
+}
 async function fetchWithTimeout(url, options, timeoutMs) {
+  const checked = validateProviderUrl(url);
+  if (!checked.ok) throw new Error(checked.error);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -677,7 +1038,7 @@ function isModelNotFoundText(t) {
 async function readProviderError(res, providerLabel) {
   const where = providerLabel ? ` di ${providerLabel}` : '';
   try {
-    const text = await res.text();
+    const text = await readResponseTextCapped(res, 1024 * 1024, 'provider');
     const ct = String(res.headers.get('content-type') || '');
     let msg = '';
     let isJson = false;
@@ -719,15 +1080,12 @@ async function readErrorSnippet(res) {
 // AI_TEXT_MODEL. Slot kosong/separuh terisi dilewati. Provider kena 429
 // masuk cooldown (Retry-After bila ada, dijepit 1-60 menit, default
 // 10 menit) dan dilewati job berikut sampai cooldown lewat.
-const AI_METADATA_HOSTS = new Set(['169.254.169.254', 'metadata.google.internal', 'metadata.google']);
 function normalizeAiBaseUrl(raw) {
   const v = String(raw || '').trim();
   if (!v) return { ok: false, error: 'Base URL kosong.' };
-  let u;
-  try { u = new URL(v); } catch { return { ok: false, error: 'Base URL tidak valid.' }; }
-  if (!['http:', 'https:'].includes(u.protocol)) return { ok: false, error: 'Base URL harus http/https.' };
-  if (u.username || u.password) return { ok: false, error: 'Base URL tidak boleh memuat kredensial.' };
-  if (AI_METADATA_HOSTS.has(u.hostname.toLowerCase())) return { ok: false, error: 'Base URL host metadata internal ditolak.' };
+  const checked = validateProviderUrl(v);
+  if (!checked.ok) return { ok: false, error: checked.error };
+  const u = checked.url;
   let pathName = u.pathname.replace(/\/+$/, '');
   pathName = pathName.replace(/\/chat\/completions$/i, '').replace(/\/models$/i, '')
     .replace(/(\/v1)+$/i, '/v1');
@@ -816,7 +1174,7 @@ async function postChatCompletions(provider, payload, timeoutMs) {
     }, timeoutMs || 60000);
     last = { res, baseUrlUsed: variants[i] };
     if (res.status !== 404 || i === variants.length - 1) return last;
-    try { await res.text(); } catch {}
+    try { await readResponseCapped(res, 64 * 1024, 'provider'); } catch {}
   }
   return last;
 }
@@ -852,7 +1210,12 @@ async function callTextProvider(provider, system, user, timeoutMs) {
     const info = await readProviderError(res, provider.label);
     throw new TextAiError(info.message, res.status, parseRetryAfterMs(res), info);
   }
-  const raw = await res.text().catch(() => '');
+  let raw;
+  try {
+    raw = await readResponseTextCapped(res, 1024 * 1024, provider.label);
+  } catch (err) {
+    throw new TextAiError(sanitizeAiError(err), res.status, null, { nonJson: true });
+  }
   const data = parseChatCompletionJson(raw);
   if (!data) {
     throw new TextAiError(
@@ -957,7 +1320,7 @@ async function runResearch(o, rev) {
       body: JSON.stringify({ query, search_depth: 'basic', max_results: 5, include_answer: false }),
     }, 30000);
     if (!res.ok) throw new Error(await readErrorSnippet(res));
-    const data = await res.json().catch(() => null);
+    const data = JSON.parse(await readResponseTextCapped(res, 2 * 1024 * 1024, 'search'));
     const raw = data && Array.isArray(data.results) ? data.results : [];
     const sources = raw
       .filter(r => r && r.url)
@@ -1017,6 +1380,13 @@ async function generateNarrator(o, { researchFirst = false } = {}, rev) {
   if (narratorJobs.has(jobKey)) return;
   narratorJobs.add(jobKey);
   try {
+    if ((ai.failAttempts || 0) >= AI_MAX_FAIL_ATTEMPTS) {
+      ai.status = 'error';
+      ai.error = `Generate narator sudah gagal ${AI_MAX_FAIL_ATTEMPTS} kali. Perbaiki provider AI di tab AI Cadangan, lalu edit narator manual atau hubungi pengelola.`;
+      ai.updatedAt = Date.now();
+      saveDb();
+      return;
+    }
     if (researchFirst && SEARCH_API_KEY && ai.research.status === 'idle' && ai.researchAttempts < aiMaxAttempts(rev)) {
       await runResearch(o, rev);
     } else if (!SEARCH_API_KEY && ai.research.status === 'idle') {
@@ -1032,6 +1402,7 @@ async function generateNarrator(o, { researchFirst = false } = {}, rev) {
     // Jatah generate hanya terpakai bila narator berhasil dibuat; kegagalan
     // provider dicatat terpisah di providerAttempts/providerLog.
     ai.attempts += 1;
+    ai.failAttempts = 0;
     ai.providerAttempts = (ai.providerAttempts || 0) + result.attempts.length;
     ai.providerLog = result.attempts;
     ai.narrator = result.content.slice(0, 4000);
@@ -1042,8 +1413,12 @@ async function generateNarrator(o, { researchFirst = false } = {}, rev) {
     ai.status = 'ready';
     ai.error = '';
   } catch (err) {
+    // Kegagalan provider/konfigurasi tidak makan jatah sukses (attempts),
+    // tetapi makan cap kegagalan terpisah agar provider tidak dipukul terus.
+    ai.failAttempts = (ai.failAttempts || 0) + 1;
     ai.status = 'error';
-    ai.error = sanitizeAiError(err);
+    ai.error = sanitizeAiError(err)
+      + (ai.failAttempts >= AI_MAX_FAIL_ATTEMPTS ? ` Generate sudah gagal ${AI_MAX_FAIL_ATTEMPTS} kali, batas tercapai.` : ` (gagal ${ai.failAttempts}/${AI_MAX_FAIL_ATTEMPTS})`);
     if (Array.isArray(err.providerAttempts)) {
       ai.providerAttempts = (ai.providerAttempts || 0) + err.providerAttempts.length;
       ai.providerLog = err.providerAttempts;
@@ -1089,7 +1464,8 @@ async function generateTts(o, rev) {
     }, 120000);
     if (!res.ok) throw new Error(await readErrorSnippet(res));
     const ct = String(res.headers.get('content-type') || '');
-    let buf = Buffer.from(await res.arrayBuffer());
+    // Cap wire 28 MB memberi ruang base64 JSON untuk audio maks 20 MB.
+    let buf = await readResponseCapped(res, 28 * 1024 * 1024, 'TTS');
     if (ct.includes('application/json')) {
       // 9Router bisa membalas JSON {audio: base64} alih-alih bytes audio.
       let data = null;
@@ -1097,9 +1473,16 @@ async function generateTts(o, rev) {
       if (!data || !data.audio) throw new Error('Respons TTS tidak berisi audio.');
       buf = Buffer.from(String(data.audio), 'base64');
     }
-    if (!buf.length || ct.includes('text/html')) {
-      throw new Error('Respons TTS bukan file audio.');
+    if (!buf.length || buf.length > 20 * 1024 * 1024 || ct.includes('text/html')) {
+      throw new Error('Respons TTS bukan file audio atau melewati 20 MB.');
     }
+    const isAudioMagic = buf.toString('ascii', 0, 3) === 'ID3'
+      || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0)
+      || buf.toString('ascii', 0, 4) === 'RIFF'
+      || buf.toString('ascii', 0, 4) === 'OggS'
+      || buf.toString('ascii', 0, 4) === 'fLaC'
+      || buf.toString('ascii', 4, 8) === 'ftyp';
+    if (!isAudioMagic) throw new Error('Respons TTS bukan file audio yang dikenal (magic bytes tidak cocok).');
     const fileName = rev ? `${o.id}-v${rev.targetVersion}-ai.mp3` : `${o.id}-ai.mp3`;
     fs.writeFileSync(path.join(VO_DIR, fileName), buf);
     const words = ai.narrator.trim().split(/\s+/).filter(Boolean).length;
@@ -1171,7 +1554,7 @@ function ttsLinkUrl(o, base, rev) {
 function publicAi(o, rev) {
   const ai = ensureAi(rev || o);
   return {
-    status: ai.status, narrator: ai.narrator || '', attempts: ai.attempts || 0,
+    status: ai.status, narrator: ai.narrator || '', attempts: ai.attempts || 0, failAttempts: ai.failAttempts || 0, maxFailAttempts: AI_MAX_FAIL_ATTEMPTS,
     provider: ai.provider || '', providerModel: ai.providerModel || '', providerNote: ai.providerNote || '', providerAttempts: ai.providerAttempts || 0,
     maxAttempts: aiMaxAttempts(rev), error: ai.error || '', updatedAt: ai.updatedAt || null,
     researchAttempts: ai.researchAttempts || 0,
@@ -1656,28 +2039,103 @@ const CAMPAIGN_TRACKING_PARAMS = new Set([
   'fbclid', 'gclid', 'dclid', 'msclkid', 'igshid', 'igsh', 'si', 'feature',
   'ref', 'ref_src', 'spm', 'share_id', '_t', '_r', 'mc_cid', 'mc_eid',
 ]);
-// Normalisasi URL untuk kunci anti-dobel: trim, hanya http/https, skema
-// disamakan ke https, host lowercase tanpa awalan www. dan tanpa port
-// default, fragment dibuang, trailing slash path dibuang, parameter
-// tracking umum (utm_* dan daftar di atas) dibuang, sisa parameter diurutkan.
-// Mengembalikan { url, key } atau null bila tidak valid.
-function normalizeCampaignUrl(raw) {
+// Normalisasi agresif URL campaign + whitelist domain per platform.
+// Varian link yang sama harus menghasilkan kunci sama: skema https, host
+// lowercase tanpa trailing-dot, subdomain www/m/mobile disamakan, twitter
+// -> x, youtu.be/shorts/live/embed -> watch?v=, percent-encoding didekode,
+// query tracking + non-esensial per platform dibuang, username path
+// di-lowercase (kode video/postingan yang case-sensitive dipertahankan).
+// URL yang disimpan adalah bentuk ternormalisasi ini. Platform bernama
+// wajib domain platform itu; Lainnya tetap http/https publik aman.
+const CAMPAIGN_DOMAINS = {
+  tiktok: ['tiktok.com'],
+  instagram: ['instagram.com'],
+  youtube: ['youtube.com', 'youtu.be', 'youtube-nocookie.com'],
+  facebook: ['facebook.com', 'fb.watch', 'fb.com'],
+  x: ['x.com', 'twitter.com'],
+};
+function campaignHostMatches(host, domains) {
+  return domains.some(d => host === d || host.endsWith('.' + d));
+}
+function decodePathPercent(pathname) {
+  let out = String(pathname || '/');
+  for (let i = 0; i < 2; i++) {
+    try {
+      const decoded = decodeURIComponent(out);
+      if (decoded === out) break;
+      out = decoded;
+    } catch { break; }
+  }
+  return out.replace(/\/{2,}/g, '/');
+}
+function normalizeCampaignUrl(raw, platform) {
   const text = String(raw || '').trim();
   if (!text || text.length > 500) return null;
   let u;
   try { u = new URL(text); } catch { return null; }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
   if (u.username || u.password) return null;
-  const host = u.hostname.toLowerCase().replace(/^www\./, '');
-  if (!host.includes('.') || host === 'localhost' || /^\d+\.\d+\.\d+\.\d+$/.test(host)) return null;
+  let host = u.hostname.toLowerCase().replace(/\.$/, '');
+  if (!host.includes('.') || host === 'localhost' || host.endsWith('.localhost')
+    || /^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(':')) return null;
+  const plat = String(platform || 'lainnya').toLowerCase();
+  if (CAMPAIGN_DOMAINS[plat] && !campaignHostMatches(host, CAMPAIGN_DOMAINS[plat])) return null;
+  // Samakan subdomain penyajian; subdomain pendek TikTok (vm/vt) dipertahankan
+  // karena kodenya berbeda ruang nama.
+  host = host.replace(/^(www|m|mobile|mbasic)\./, '');
+  if (host === 'twitter.com') host = 'x.com';
+  if (host === 'music.youtube.com') host = 'youtube.com';
+  let pathname = decodePathPercent(u.pathname).replace(/\/+$/, '') || '/';
+  const params = new Map([...u.searchParams.entries()].map(([k, v]) => [k.toLowerCase(), v]));
+  let query = '';
+  if (plat === 'youtube') {
+    let videoId = '';
+    if (host === 'youtu.be') {
+      videoId = pathname.split('/').filter(Boolean)[0] || '';
+      host = 'youtube.com';
+    } else {
+      const seg = pathname.split('/').filter(Boolean);
+      if (['shorts', 'live', 'embed', 'v'].includes((seg[0] || '').toLowerCase()) && seg[1]) videoId = seg[1];
+      else if ((seg[0] || '').toLowerCase() === 'watch') videoId = params.get('v') || '';
+    }
+    if (videoId) { pathname = '/watch'; query = '?v=' + encodeURIComponent(videoId); }
+    else pathname = pathname.toLowerCase();
+  } else if (plat === 'tiktok') {
+    // /@user/video/123 -> username lowercase, ID angka apa adanya.
+    pathname = pathname.replace(/^\/@([^/]+)/, (m0, user) => '/@' + user.toLowerCase())
+      .replace(/\/video\//i, '/video/');
+  } else if (plat === 'instagram') {
+    // Prefix /p/ /reel/ /reels/ /tv/ lowercase; shortcode case-sensitive utuh.
+    pathname = pathname.replace(/^\/(p|reel|reels|tv)\//i, (m0, pre) => '/' + pre.toLowerCase() + '/')
+      .replace(/^\/reels\//, '/reel/');
+  } else if (plat === 'x') {
+    const seg = pathname.split('/').filter(Boolean);
+    if (seg.length >= 3 && seg[1].toLowerCase() === 'status') {
+      pathname = '/' + seg[0].toLowerCase() + '/status/' + seg[2];
+    } else pathname = pathname.toLowerCase();
+  } else if (plat === 'facebook') {
+    const seg = pathname.split('/').filter(Boolean);
+    const keep = [];
+    if (host === 'facebook.com') {
+      if ((seg[0] || '').toLowerCase() === 'watch' && params.get('v')) keep.push(['v', params.get('v')]);
+      else if ((seg[0] || '').toLowerCase() === 'photo' && (params.get('fbid') || params.get('v'))) keep.push(['fbid', params.get('fbid') || params.get('v')]);
+      else if ((seg[0] || '').toLowerCase() === 'permalink.php') {
+        if (params.get('story_fbid')) keep.push(['story_fbid', params.get('story_fbid')]);
+        if (params.get('id')) keep.push(['id', params.get('id')]);
+      } else if ((seg[0] || '').toLowerCase() === 'profile.php' && params.get('id')) keep.push(['id', params.get('id')]);
+      pathname = '/' + seg.map((x, i) => i === 0 ? x.toLowerCase() : x).join('/');
+      if (pathname === '/') pathname = '/';
+    }
+    if (keep.length) query = '?' + new URLSearchParams(keep).toString();
+  } else {
+    const kept = [...u.searchParams.entries()]
+      .filter(([k]) => !k.toLowerCase().startsWith('utm_') && !CAMPAIGN_TRACKING_PARAMS.has(k.toLowerCase()))
+      .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
+    if (kept.length) query = '?' + new URLSearchParams(kept).toString();
+  }
   const port = u.port && u.port !== '80' && u.port !== '443' ? ':' + u.port : '';
-  const pathname = u.pathname.replace(/\/+$/, '') || '/';
-  const params = [...u.searchParams.entries()]
-    .filter(([k]) => !k.toLowerCase().startsWith('utm_') && !CAMPAIGN_TRACKING_PARAMS.has(k.toLowerCase()))
-    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
-  const query = params.length ? '?' + new URLSearchParams(params).toString() : '';
   const key = `https://${host}${port}${pathname === '/' ? '' : pathname}${query}`;
-  return { url: text, key };
+  return { url: key, key };
 }
 function campaignBonusTotal(sub) {
   return (Array.isArray(sub.bonuses) ? sub.bonuses : []).reduce((sum, b) => sum + (Number(b.amount) || 0), 0);
@@ -1869,7 +2327,7 @@ async function telegramApi(method, payload, tokenOverride) {
     throw new Error(sanitizeTelegramError(err, token).replace('layanan AI/search', 'Telegram'));
   }
   let data = null;
-  try { data = await res.json(); } catch { /* respons bukan JSON */ }
+  try { data = JSON.parse(await readResponseTextCapped(res, 1024 * 1024, 'Telegram')); } catch { /* respons bukan JSON/terlalu besar */ }
   if (!res.ok || !data || data.ok !== true) {
     const desc = (data && data.description) || `HTTP ${res.status}`;
     throw new Error(sanitizeTelegramError(`Telegram ${method} gagal: ${desc}`, token));
@@ -1973,8 +2431,9 @@ function telegramCampaignText(sub) {
 // yang sama tanpa potong kredit/kuota lagi (termasuk saat respons pertama
 // hilang), requestId sama dengan payload beda ditolak 409.
 function orderRequestHash(fields, files) {
-  const vo = files && files.voFile && files.voFile.data && files.voFile.data.length
-    ? sha256(files.voFile.data) : '';
+  const voFile = files && files.voFile;
+  const vo = voFile && voFile.tmpPath ? hashFileSlice(voFile)
+    : voFile && voFile.data && voFile.data.length ? sha256(voFile.data) : '';
   return sha256(JSON.stringify([
     String(fields.topic || ''), String(fields.template || ''), String(fields.templateDesc || ''),
     String(fields.brandName || ''), String(fields.brandHandle || ''), String(fields.ratio || ''),
@@ -2033,8 +2492,9 @@ function createOrder(user, fields, files, ip, opts) {
   let voExt = null;
   if (voType === 'upload') {
     const f = files.voFile;
-    if (!f || !f.data.length) throw Object.assign(new Error('File VO wajib diupload bila memilih VO sendiri.'), { status: 400 });
-    if (f.data.length > MAX_VO_BYTES) throw Object.assign(new Error('File VO lebih dari 50 MB.'), { status: 413 });
+    const voSize = f ? (f.size ?? (f.data ? f.data.length : 0)) : 0;
+    if (!f || !voSize) throw Object.assign(new Error('File VO wajib diupload bila memilih VO sendiri.'), { status: 400 });
+    if (voSize > MAX_VO_BYTES) throw Object.assign(new Error('File VO lebih dari 50 MB.'), { status: 413 });
     const ext = (path.extname(f.filename) || '.mp3').toLowerCase();
     if (!['.mp3', '.wav', '.m4a', '.ogg', '.aac', '.flac'].includes(ext)) throw Object.assign(new Error('Format VO harus mp3/wav/m4a/ogg/aac/flac.'), { status: 400 });
     voExt = ext;
@@ -2060,7 +2520,9 @@ function createOrder(user, fields, files, ip, opts) {
   }
   if (voType === 'upload') {
     order.voFile = id + voExt;
-    fs.writeFileSync(path.join(VO_DIR, order.voFile), files.voFile.data);
+    if (files.voFile.tmpPath) copyFileSlice(files.voFile, path.join(VO_DIR, order.voFile));
+    else fs.writeFileSync(path.join(VO_DIR, order.voFile), files.voFile.data);
+    uploadBytesCache.at = 0;
   }
   db.orders.push(order);
   saveDb();
@@ -2133,6 +2595,8 @@ function cleanupExpiredResults() {
 }
 cleanupExpiredResults();
 setInterval(cleanupExpiredResults, 6 * 60 * 60 * 1000).unref();
+sweepTempUploads();
+setInterval(sweepTempUploads, 60 * 60 * 1000).unref();
 markInterruptedAiJobs();
 function failOrder(o) {
   if (['menunggu', 'diproses'].includes(o.status)) {
@@ -2149,6 +2613,47 @@ function failOrder(o) {
 }
 
 const publicAssetCache = {};
+// Rate limit menyeluruh (Batch C): global per-IP longgar + khusus per rute
+// sensitif. Batas dipilih jauh di atas polling sah (bootstrap 30 dtk,
+// 5 dtk saat order aktif = 12/menit; panel admin beberapa endpoint).
+// Mengembalikan true bila request sudah ditolak 429.
+function routeRateLimited(req, res, p, user) {
+  const ip = clientIp(req);
+  const reject = () => {
+    res.setHeader('Retry-After', '60');
+    if (p.startsWith('/api/') || p.startsWith('/hooks/') || p.startsWith('/vo/')) {
+      sendJson(res, 429, { ok: false, error: 'Terlalu banyak permintaan. Coba lagi sebentar.' });
+    } else {
+      res.writeHead(429, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Terlalu banyak permintaan. Coba lagi sebentar.');
+    }
+    return true;
+  };
+  if (!rateLimit('global-ip:' + ip, 1200, 60 * 1000)) return reject();
+  const minute = 60 * 1000;
+  const hour = 60 * minute;
+  if (p === '/api/health' && !rateLimit('health-ip:' + ip, 120, minute)) return reject();
+  if (p === '/api/queue/public' && !rateLimit('queue-ip:' + ip, 120, minute)) return reject();
+  if (p === '/api/bootstrap' && !rateLimit('bootstrap-ip:' + ip, 180, minute)) return reject();
+  if ((p === '/auth/google' || p === '/auth/google/callback') && !rateLimit('auth-ip:' + ip, 30, minute)) return reject();
+  if (p === '/hooks/github' && !rateLimit('webhook-ip:' + ip, 60, minute)) return reject();
+  if (p === '/api/admin/ai/test' && req.method === 'POST'
+    && !rateLimit('ai-test:' + (user ? user.username : ip), 10, hour)) return reject();
+  if ((p === '/api/admin/telegram/test' || p === '/api/admin/telegram/detect') && req.method === 'POST'
+    && !rateLimit('telegram-admin:' + (user ? user.username : ip), 10, hour)) return reject();
+  if (p.startsWith('/api/admin/') && req.method === 'GET'
+    && !rateLimit('admin-get:' + (user ? user.username : ip), 300, minute)) return reject();
+  if (p.startsWith('/api/admin/') && req.method === 'POST'
+    && !rateLimit('admin-post:' + (user ? user.username : ip), 300, minute)) return reject();
+  const isDownload = /^\/orders\/NS-\d+\/download$/.test(p)
+    || /^\/admin\/vo(-ai)?\/NS-\d+$/.test(p)
+    || /^\/vo\/NS-\d+\//.test(p)
+    || /^\/api\/orders\/NS-\d+\/vo$/.test(p)
+    || /^\/api\/admin\/payments\/PAY-\d+\/proof$/.test(p);
+  if (isDownload && req.method === 'GET'
+    && !rateLimit('download:' + (user ? user.username : ip), 300, minute)) return reject();
+  return false;
+}
 // ---------- routes ----------
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -2166,6 +2671,7 @@ const server = http.createServer(async (req, res) => {
   }
   try {
     user = currentUser(req);
+    if (routeRateLimited(req, res, p, user)) return;
     if (p === '/assets/style.css' && req.method === 'GET') {
       const cssFile = path.join(__dirname, 'public', 'style.css');
       if (fs.existsSync(cssFile)) {
@@ -2205,6 +2711,7 @@ const server = http.createServer(async (req, res) => {
     // health
     if (p === '/hooks/github' && req.method === 'POST') {
       const secret = process.env.GITHUB_WEBHOOK_SECRET || '';
+      if (declaredTooLarge(req, 1024 * 1024)) { req.destroy(); return sendJson(res, 413, { ok: false, error: 'payload terlalu besar' }); }
       const raw = await readBody(req, 1024 * 1024);
       const sig = String(req.headers['x-hub-signature-256'] || '');
       const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(raw).digest('hex');
@@ -2288,12 +2795,12 @@ const server = http.createServer(async (req, res) => {
             code_verifier: cookies.ns_oauth_verifier,
           }),
         });
-        const tokenData = await tokenRes.json().catch(() => ({}));
+        const tokenData = JSON.parse(await readResponseTextCapped(tokenRes, 256 * 1024, 'Google').catch(() => '{}'));
         if (!tokenRes.ok || !tokenData.access_token) throw new Error('token exchange gagal');
         const profileRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
           headers: { Authorization: `Bearer ${tokenData.access_token}` },
         });
-        const profile = await profileRes.json().catch(() => ({}));
+        const profile = JSON.parse(await readResponseTextCapped(profileRes, 256 * 1024, 'Google').catch(() => '{}'));
         if (!profileRes.ok || !profile.sub || !profile.email || profile.email_verified !== true) {
           throw new Error('profil Google tidak valid');
         }
@@ -2302,7 +2809,7 @@ const server = http.createServer(async (req, res) => {
         if (!existingGoogle && !rateLimit('signup-day:' + clientIp(req), 10, 24 * 60 * 60 * 1000)) return redirect(res, '/login?auth_error=rate_limited');
         const isAdminEmail = ADMIN_EMAILS.has(String(profile.email || '').trim().toLowerCase());
         const deviceCookie = cookies.ns_device || '';
-        const decision = deviceDecision(deviceCookie, isAdminEmail);
+        const decision = deviceDecision(deviceCookie, isAdminEmail, clientIp(req));
         // Akun baru di perangkat yang sudah pernah klaim: masuk tanpa kredit gratis.
         const startCredits = !existingGoogle && !decision.grantFree ? 0 : undefined;
         const googleUser = upsertGoogleUser(profile, startCredits);
@@ -2313,7 +2820,10 @@ const server = http.createServer(async (req, res) => {
           if (!existingGoogle && !decision.grantFree) {
             googleUser.deviceFlag = true;
             googleUser.freeCreditDenied = true;
+            googleUser.freeCreditDeniedReason = decision.reason || 'perangkat';
             googleUser.deviceSharedWith = decision.sharedWith;
+          } else if (!existingGoogle && decision.grantFree) {
+            recordFreeCreditClaim(googleUser.username, clientIp(req));
           } else if (existingGoogle && decision.flag && !decision.sharedWith.includes(googleUser.username)) {
             googleUser.deviceFlag = true;
             googleUser.deviceSharedWith = [...new Set([...(googleUser.deviceSharedWith || []), ...decision.sharedWith])];
@@ -2409,7 +2919,7 @@ const server = http.createServer(async (req, res) => {
           headers: { Authorization: `Bearer ${key}` },
         }, 30000);
         if (!r.ok) throw new Error(await readErrorSnippet(r));
-        const data = await r.json().catch(() => null);
+        const data = JSON.parse(await readResponseTextCapped(r, 1024 * 1024, 'models'));
         return data && Array.isArray(data.data) ? data.data.map(m => m && m.id).filter(Boolean) : [];
       };
       const result = { ok: true, modelCount: null, textModelPresent: null, ttsModelPresent: null, tts: null };
@@ -2467,7 +2977,7 @@ const server = http.createServer(async (req, res) => {
           saveDb();
           return sendJson(res, 200, { ok: false, httpStatus: r.status, error: `Tes ${provider.label} gagal: ${sanitizeAiError(err)}`, providers: aiProvidersStatusView() });
         }
-        await r.text().catch(() => '');
+        await readResponseCapped(r, 1024 * 1024, provider.label).catch(() => {});
         recordProviderResult(provider, true, null);
         auditLog('ai_provider_test', provider.id, user.username, `Tes provider ${provider.label} ok (model ${provider.model}).`);
         saveDb();
@@ -2502,11 +3012,27 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/orders' && req.method === 'POST') {
       if (!user) return apiError(res, 401, 'Silakan masuk dulu.');
       if (user.banned) return apiError(res, 403, 'Akun ini diblokir dan tidak bisa membuat order. Hubungi pengelola bila ini keliru.');
-      const { fields, files } = await parseForm(req, MAX_VO_BYTES + 1024 * 1024);
+      // Gate sebelum body besar dibaca: jadwal/switch, rate (peek, tidak
+      // mengonsumsi), kuota disk, konkurensi upload.
+      const gate = orderGate();
+      if (!gate.orderOpen) { req.destroy(); return apiError(res, 503, gate.serviceOn === false ? 'Layanan sedang tutup sementara dan tidak menerima order baru.' : 'Order baru hanya diterima pada jam layanan 09.00–12.00, 15.00–18.00, dan 20.00–23.00 WIB.'); }
+      if (!user.isAdmin && (!rateLimitPeek('order-ip:' + clientIp(req), 10, 60 * 60 * 1000)
+        || !rateLimitPeek('order-user:' + user.username, 10, 60 * 60 * 1000))) {
+        req.destroy(); return apiError(res, 429, 'Terlalu banyak order dalam sejam. Coba lagi nanti.');
+      }
+      if (declaredTooLarge(req, MAX_VO_BYTES + 1024 * 1024)) { req.destroy(); return apiError(res, 413, 'File VO lebih dari 50 MB.'); }
+      if (uploadQuotaExceeded(parseInt(req.headers['content-length'] || '0', 10) || 0)) {
+        req.destroy(); return apiError(res, 507, 'Penyimpanan server sedang penuh. Coba lagi nanti.');
+      }
+      const releaseUpload = acquireUserUpload(user.username);
+      if (!releaseUpload) { req.destroy(); return apiError(res, 429, 'Upload lain sedang berjalan. Tunggu sebentar lalu coba lagi.'); }
+      let parsed = null;
       try {
-        const { order, already } = createOrder(user, fields, files, clientIp(req));
+        parsed = await parseFormStreaming(req, MAX_VO_BYTES + 1024 * 1024);
+        const { order, already } = createOrder(user, parsed.fields, parsed.files, clientIp(req));
         return sendJson(res, 200, { ok: true, already: !!already, id: order.id, order: publicOrder(order) });
       } catch (e) { return apiError(res, e.status || 400, e.message); }
+      finally { if (parsed) parsed.cleanup(); releaseUpload(); }
     }
 
     // ---- Pembayaran kredit pengguna ----
@@ -2595,12 +3121,15 @@ const server = http.createServer(async (req, res) => {
       const body = await readJson(req);
       const platform = String(body.platform || '').trim().toLowerCase();
       if (!CAMPAIGN_PLATFORMS[platform]) return apiError(res, 400, 'Pilih platform postingan yang tersedia.');
-      const normalized = normalizeCampaignUrl(body.url);
-      if (!normalized) return apiError(res, 400, 'Link postingan harus URL publik yang valid dan diawali http:// atau https://');
+      const normalized = normalizeCampaignUrl(body.url, platform);
+      if (!normalized) return apiError(res, 400, platform === 'lainnya'
+        ? 'Link postingan harus URL publik yang valid dan diawali http:// atau https://'
+        : `Link postingan harus link ${CAMPAIGN_PLATFORMS[platform]} yang valid sesuai platform yang dipilih.`);
       if (!Array.isArray(db.campaignSubmissions)) db.campaignSubmissions = [];
       // Pemeriksaan dobel + batas menunggu + penyisipan berjalan sinkron
       // dalam satu proses Node (tanpa await di antaranya), tanpa celah race.
-      if (db.campaignSubmissions.some(x => x.urlKey === normalized.key)) {
+      if (db.campaignSubmissions.some(x => x.urlKey === normalized.key
+        || (normalizeCampaignUrl(x.url, x.platform) || {}).key === normalized.key)) {
         return apiError(res, 409, 'Link postingan ini sudah pernah dikirim dan tidak bisa dikirim ulang. Kirim link postingan lain yang belum pernah dipakai.');
       }
       const pendingMine = db.campaignSubmissions.filter(x => x.username === user.username && x.status === 'menunggu').length;
@@ -2634,23 +3163,35 @@ const server = http.createServer(async (req, res) => {
       // Kunci per tagihan: upload paralel untuk tagihan sama ditolak 409
       // agar file/hash/analisis tidak saling menimpa tidak konsisten.
       if (proofUploadLocks.has(pay.id)) return apiError(res, 409, 'Upload bukti lain untuk tagihan ini sedang berjalan. Tunggu sebentar lalu coba lagi.');
+      if (declaredTooLarge(req, MAX_PROOF_BYTES + 1024 * 1024)) { req.destroy(); return apiError(res, 413, 'Bukti transfer maksimal 5 MB.'); }
+      if (uploadQuotaExceeded(parseInt(req.headers['content-length'] || '0', 10) || 0)) {
+        req.destroy(); return apiError(res, 507, 'Penyimpanan server sedang penuh. Coba lagi nanti.');
+      }
+      const releaseProofUpload = acquireUserUpload(user.username);
+      if (!releaseProofUpload) { req.destroy(); return apiError(res, 429, 'Upload lain sedang berjalan. Tunggu sebentar lalu coba lagi.'); }
       proofUploadLocks.add(pay.id);
       const proofCountBefore = pay.proofCount || 0;
       let newFilePath = null;
+      let parsedProof = null;
       try {
-        const { files } = await parseForm(req, MAX_PROOF_BYTES + 1024 * 1024);
-        const f = files.proof;
-        if (!f || !f.data.length) return apiError(res, 400, 'Pilih file bukti transfer dulu.');
-        if (f.data.length > MAX_PROOF_BYTES) return apiError(res, 413, 'Bukti transfer maksimal 5 MB.');
-        const detected = detectProofType(f.data);
+        parsedProof = await parseFormStreaming(req, MAX_PROOF_BYTES + 1024 * 1024, 2 * 60 * 1000);
+        const f = parsedProof.files.proof;
+        const proofSize = f ? (f.size ?? (f.data ? f.data.length : 0)) : 0;
+        if (!f || !proofSize) return apiError(res, 400, 'Pilih file bukti transfer dulu.');
+        if (proofSize > MAX_PROOF_BYTES) return apiError(res, 413, 'Bukti transfer maksimal 5 MB.');
+        // Bukti maks 5 MB: irisan dibaca untuk magic bytes/OCR, body utuh
+        // tidak pernah ditampung sebagai satu buffer multipart di RAM.
+        const proofBuf = f.tmpPath ? readFileSlice(f) : f.data;
+        const detected = detectProofType(proofBuf);
         if (!detected) return apiError(res, 400, 'Bukti harus gambar JPG, PNG, WebP, atau PDF asli.');
         const fileName = pay.id + '-' + crypto.randomBytes(12).toString('hex') + detected.ext;
         newFilePath = path.join(PAYMENT_DIR, fileName);
-        fs.writeFileSync(newFilePath, f.data);
+        if (f.tmpPath) copyFileSlice(f, newFilePath); else fs.writeFileSync(newFilePath, f.data);
+        uploadBytesCache.at = 0;
         // Analisis memakai salinan konteks (proofType sementara) tanpa
         // memutasi pay sebelum commit.
         const probe = { ...pay, proofType: detected.type };
-        const { proofHash, analysis } = await analyzeProof(probe, f.data, newFilePath);
+        const { proofHash, analysis } = await analyzeProof(probe, proofBuf, newFilePath);
         // Cek ulang sesudah parse+OCR: admin bisa menolak/menyetujui atau
         // tagihan kedaluwarsa di tengah upload. Bila berubah, file baru
         // dihapus dan tidak ada hasProof/notifikasi yang tertinggal.
@@ -2673,6 +3214,8 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true, payment: publicPayment(pay) });
       } finally {
         proofUploadLocks.delete(pay.id);
+        if (parsedProof) parsedProof.cleanup();
+        releaseProofUpload();
         if (newFilePath) { try { fs.unlinkSync(newFilePath); } catch {} }
       }
     }
@@ -3006,6 +3549,7 @@ const server = http.createServer(async (req, res) => {
           if (missing.length) return apiError(res, 409, `AI belum terkonfigurasi: ${missing.join(', ')} belum diisi di env server.`);
           if (narratorJobs.has(jobKey) || ai.status === 'generating' || ai.research.status === 'searching') return apiError(res, 409, 'Narator sedang dibuat, tunggu selesai.');
           if (ai.attempts >= REVISION_AI_MAX_ATTEMPTS) return apiError(res, 409, `Batas generate narator ${REVISION_AI_MAX_ATTEMPTS} kali per buat ulang sudah habis. Edit manual saja.`);
+          if ((ai.failAttempts || 0) >= AI_MAX_FAIL_ATTEMPTS) return apiError(res, 409, `Generate narator sudah gagal ${AI_MAX_FAIL_ATTEMPTS} kali. Perbaiki provider AI, lalu edit narator manual.`);
           startNarratorJob(o, { researchFirst: ai.research.status === 'idle' }, rev);
           return done(202);
         }
@@ -3078,6 +3622,7 @@ const server = http.createServer(async (req, res) => {
           if (missing.length) return apiError(res, 409, `AI belum terkonfigurasi: ${missing.join(', ')} belum diisi di env server.`);
           if (narratorJobs.has(o.id) || ai.status === 'generating' || ai.research.status === 'searching') return apiError(res, 409, 'Narator sedang dibuat, tunggu selesai.');
           if (ai.attempts >= AI_MAX_ATTEMPTS) return apiError(res, 409, `Batas generate narator ${AI_MAX_ATTEMPTS} kali per order sudah habis. Edit manual saja.`);
+          if ((ai.failAttempts || 0) >= AI_MAX_FAIL_ATTEMPTS) return apiError(res, 409, `Generate narator sudah gagal ${AI_MAX_FAIL_ATTEMPTS} kali. Perbaiki provider AI, lalu edit narator manual.`);
           startNarratorJob(o, { researchFirst: ai.research.status === 'idle' });
           return sendJson(res, 202, { ok: true, order: adminOrder(o) });
         }
@@ -3255,14 +3800,24 @@ const server = http.createServer(async (req, res) => {
     if (p === '/order' && req.method === 'POST') {
       if (!user) return redirect(res, '/login');
       if (user.banned) return errorPage(res, user, 403, 'Akun ini diblokir dan tidak bisa membuat order.');
-      const { fields, files } = await parseForm(req, MAX_VO_BYTES + 1024 * 1024);
+      const gate = orderGate();
+      if (!gate.orderOpen) { req.destroy(); return errorPage(res, user, 503, 'Order baru hanya diterima pada jam layanan.'); }
+      if (declaredTooLarge(req, MAX_VO_BYTES + 1024 * 1024)) { req.destroy(); return errorPage(res, user, 413, 'File VO lebih dari 50 MB.'); }
+      if (uploadQuotaExceeded(parseInt(req.headers['content-length'] || '0', 10) || 0)) {
+        req.destroy(); return errorPage(res, user, 507, 'Penyimpanan server sedang penuh. Coba lagi nanti.');
+      }
+      const releaseUpload = acquireUserUpload(user.username);
+      if (!releaseUpload) { req.destroy(); return errorPage(res, user, 429, 'Upload lain sedang berjalan. Tunggu sebentar.'); }
+      let parsed = null;
       try {
+        parsed = await parseFormStreaming(req, MAX_VO_BYTES + 1024 * 1024);
         // Form legacy lama tanpa requestId tetap diterima (digenerate server,
         // tanpa perlindungan replay); form baru membawa requestId per render
         // sehingga submit dobel/refresh tidak membuat order kedua.
-        createOrder(user, fields, files, clientIp(req), { requireRequestId: false });
+        createOrder(user, parsed.fields, parsed.files, clientIp(req), { requireRequestId: false });
         return redirect(res, '/dashboard');
       } catch (e) { return errorPage(res, user, e.status || 400, e.message); }
+      finally { if (parsed) parsed.cleanup(); releaseUpload(); }
     }
 
     // unduh hasil (pemilik saja)
@@ -3465,6 +4020,7 @@ const server = http.createServer(async (req, res) => {
       if (holder.status !== 'diproses') return rejectFast(409, rev ? 'buat ulang tidak dalam status diproses' : 'order tidak dalam status diproses');
       const declared = parseInt(req.headers['content-length'] || '', 10);
       if (Number.isFinite(declared) && declared > MAX_RESULT_BYTES + 1024 * 1024) return rejectFast(413, 'file lebih dari 200 MB');
+      if (uploadQuotaExceeded(Number.isFinite(declared) ? declared : 0)) return rejectFast(507, 'penyimpanan server sedang penuh');
       const lockKey = rev ? `${o.id}:${rev.id}` : o.id;
       if (activeResultUploads >= 2 || resultUploadLocks.has(lockKey)) return rejectFast(429, 'upload hasil sedang berjalan, coba lagi sebentar');
       const ct = req.headers['content-type'] || '';
@@ -3474,42 +4030,51 @@ const server = http.createServer(async (req, res) => {
         const { tmp, size } = await streamBodyToTemp(req, MAX_RESULT_BYTES + 1024 * 1024, 10 * 60 * 1000);
         tmpPath = tmp;
         if (!size) return sendJson(res, 400, { ok: false, error: 'file kosong' });
-        let data, filename = o.id + '.mp4';
+        // Ekstrak tanpa membaca file utuh ke RAM: multipart berbasis offset
+        // irisan disalin chunked, body mentah di-rename langsung.
+        let filePart = null, filename = o.id + '.mp4', fileBytes = size;
         if (ct.includes('multipart/form-data')) {
-          const buf = fs.readFileSync(tmp);
-          const { files } = parseMultipart(buf, ct);
-          const f = files.file || Object.values(files)[0];
-          if (!f || !f.data.length) return sendJson(res, 400, { ok: false, error: 'file kosong' });
-          data = f.data; filename = f.filename || filename;
-        } else {
-          data = fs.readFileSync(tmp);
+          const { files } = parseMultipartOffsets(tmp, ct);
+          filePart = files.file || Object.values(files)[0];
+          if (!filePart || !filePart.length) return sendJson(res, 400, { ok: false, error: 'file kosong' });
+          filename = filePart.filename || filename;
+          fileBytes = filePart.length;
         }
-        if (data.length > MAX_RESULT_BYTES) return sendJson(res, 413, { ok: false, error: 'file lebih dari 200 MB' });
+        if (fileBytes > MAX_RESULT_BYTES) return sendJson(res, 413, { ok: false, error: 'file lebih dari 200 MB' });
         if (!/\.mp4$/i.test(filename) && !ct.includes('video/mp4')) {
           return sendJson(res, 400, { ok: false, error: 'hasil harus file .mp4' });
         }
-        if (data.length >= 8 && data.slice(4, 8).toString('ascii') !== 'ftyp') {
+        const head = filePart ? readFileSlice(filePart, 16)
+          : (() => { const fd = fs.openSync(tmp, 'r'); try { const b = Buffer.alloc(16); const n = fs.readSync(fd, b, 0, 16, 0); return b.subarray(0, n); } finally { fs.closeSync(fd); } })();
+        if (fileBytes >= 8 && head.slice(4, 8).toString('ascii') !== 'ftyp') {
           return sendJson(res, 400, { ok: false, error: 'file bukan MP4 yang valid (ftyp tidak ditemukan)' });
         }
         // Token bisa berubah selama upload panjang: cek ulang sebelum simpan.
         if (holder.tokenUsed || holder.status !== 'diproses' || sha256(String(token)) !== holder.tokenHash) {
           return sendJson(res, 409, { ok: false, error: 'token/order berubah selama upload' });
         }
+        const saveResultFile = (fileName) => {
+          const dest = path.join(RESULT_DIR, fileName);
+          if (filePart) copyFileSlice(filePart, dest);
+          else fs.renameSync(tmp, dest);
+          tmpPath = null;
+          uploadBytesCache.at = 0;
+        };
         if (rev) {
           const fileName = `${o.id}-v${rev.targetVersion}.mp4`;
-          fs.writeFileSync(path.join(RESULT_DIR, fileName), data);
+          saveResultFile(fileName);
           finishRevisionWithResult(o, rev, fileName, null);
-          return sendJson(res, 200, { ok: true, order: o.id, revision: rev.id, version: rev.targetVersion, status: rev.status, bytes: data.length });
+          return sendJson(res, 200, { ok: true, order: o.id, revision: rev.id, version: rev.targetVersion, status: rev.status, bytes: fileBytes });
         }
         o.resultFile = o.id + '.mp4';
-        fs.writeFileSync(path.join(RESULT_DIR, o.resultFile), data);
+        saveResultFile(o.resultFile);
         o.status = 'selesai';
         o.doneAt = Date.now();
         o.tokenUsed = true;
         o.uploadToken = null;
         ensureResults(o);
         saveDb();
-        return sendJson(res, 200, { ok: true, order: o.id, status: o.status, bytes: data.length });
+        return sendJson(res, 200, { ok: true, order: o.id, status: o.status, bytes: fileBytes });
       } finally {
         activeResultUploads--; resultUploadLocks.delete(lockKey);
         if (tmpPath) fs.unlink(tmpPath, () => {});

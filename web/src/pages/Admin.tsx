@@ -1084,7 +1084,7 @@ function AdminUsers() {
                 <b>{u.name || u.username}</b>
                 {u.isAdmin && <span className="badge">Admin</span>}
                 {u.banned && <span className="badge st-gagal">Diblokir</span>}
-                {u.deviceFlag && <span className="badge st-diproses">Perangkat sama</span>}
+                {u.deviceFlag && <span className="badge st-diproses">{u.freeCreditDeniedReason === "ip" ? "IP sama" : "Perangkat sama"}</span>}
                 <span className="muted">{u.email || u.username}</span>
                 <span className="muted">
                   Saldo <b>{u.credits} kredit</b> · {u.orderCount} order
@@ -1126,8 +1126,10 @@ function AdminUsers() {
                 <div className="admin-user-detail muted">
                   {u.deviceFlag ? (
                     <p>
-                      Alasan tanda: perangkat/browser ini sudah pernah dipakai akun lain untuk klaim kredit gratis
-                      {u.freeCreditDenied ? ", jadi akun ini masuk tanpa kredit gratis" : ""}. Akun berbagi perangkat:{" "}
+                      Alasan tanda: {u.freeCreditDeniedReason === "ip"
+                        ? "jaringan/IP ini sudah pernah dipakai akun lain untuk klaim kredit gratis dalam 30 hari (bisa wajar di Wi-Fi bersama/NAT)"
+                        : "perangkat/browser ini sudah pernah dipakai akun lain untuk klaim kredit gratis"}
+                      {u.freeCreditDenied ? ", jadi akun ini masuk tanpa kredit gratis — tambah kredit manual bila pengguna sah" : ""}. Akun terkait:{" "}
                       <b>{(u.deviceSharedWith || []).join(", ") || "-"}</b>. Tanda ini hanya untuk ditinjau manual, tidak ada blokir otomatis.
                     </p>
                   ) : (
@@ -1261,7 +1263,7 @@ function AdminRevisionCard({ order, revision }: { order: Order; revision: Revisi
               <div className="ai-actions">
                 {revision.depth === "full" && order.scriptSource !== "own" && (
                   <>
-                    <button type="button" className="btn btn-sm btn-noico" disabled={busy || aiBusy || ai.attempts >= ai.maxAttempts} onClick={() => run(() => act("ai/generate"), "Generate narator buat ulang dimulai.")}>Generate narator (sisa {ai.maxAttempts - ai.attempts})</button>
+                    <button type="button" className="btn btn-sm btn-noico" disabled={busy || aiBusy || ai.attempts >= ai.maxAttempts || (ai.failAttempts || 0) >= (ai.maxFailAttempts || 5)} onClick={() => run(() => act("ai/generate"), "Generate narator buat ulang dimulai.")}>Generate narator (sisa {ai.maxAttempts - ai.attempts})</button>
                     <button type="button" className="btn btn-sm btn-ghost btn-noico" disabled={busy || aiBusy || ai.researchAttempts >= ai.maxAttempts} onClick={() => run(() => act("ai/research"), "Riset ulang dimulai.")}>Riset ulang (sisa {ai.maxAttempts - ai.researchAttempts})</button>
                     <button type="button" className="btn btn-sm btn-ghost btn-noico" disabled={busy || aiBusy || !draft.trim() || draft.trim() === ai.narrator.trim()} onClick={() => run(() => act("ai/save", { narrator: draft }), "Narator buat ulang tersimpan.")}>Simpan narator</button>
                   </>
@@ -1525,7 +1527,7 @@ export function AdminOrder({ id }: { id: string }) {
                   <>
                 <button
                   type="button" className="btn btn-sm btn-noico"
-                  disabled={busy || aiBusy || ai.attempts >= ai.maxAttempts}
+                  disabled={busy || aiBusy || ai.attempts >= ai.maxAttempts || (ai.failAttempts || 0) >= (ai.maxFailAttempts || 5)}
                   onClick={() => run(() => aiGenerate(o.id), "Generate narator dimulai, status diperbarui otomatis.")}
                 >
                   {ai.attempts > 0 ? `Regenerate narator (sisa ${ai.maxAttempts - ai.attempts})` : "Generate narator"}

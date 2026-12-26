@@ -23,6 +23,8 @@ export interface AiState {
   status: "idle" | "generating" | "ready" | "error" | "manual";
   narrator: string;
   attempts: number;
+  failAttempts?: number;
+  maxFailAttempts?: number;
   maxAttempts: number;
   error: string;
   updatedAt: number | null;
@@ -234,6 +236,7 @@ export interface AdminUser {
   deviceFlag?: boolean;
   deviceSharedWith?: string[];
   freeCreditDenied?: boolean;
+  freeCreditDeniedReason?: string;
   deviceClaimAt?: number | null;
   signupIpHash?: string;
   lastIpHash?: string;
