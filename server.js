@@ -766,6 +766,15 @@ function apiError(res, status, msg) { return sendJson(res, status, { ok: false, 
 const PAYMENT_EXPIRY_MS = 24 * 60 * 60 * 1000;
 const MAX_PROOF_BYTES = 5 * 1024 * 1024;
 function creditPriceIdr(qty) { return Math.floor(qty / 5) * 40000 + (qty % 5) * 10000; }
+// Promo Christmas: paket tetap 50 kredit Rp25.000, berlaku sampai
+// 6 Januari 2027 pukul 23.59 WIB (= 16.59 UTC). Sesudah batas itu server
+// menolak tagihan promo baru; tagihan promo lama yang masih menunggu tetap
+// bisa dibayar dan disetujui seperti biasa.
+const PROMO_CHRISTMAS = { id: 'christmas-2026', credits: 50, priceIdr: 25000, endsAt: Date.UTC(2027, 0, 6, 16, 59, 59, 999) };
+function promoChristmasActive(now) { return (now || Date.now()) <= PROMO_CHRISTMAS.endsAt; }
+function promoChristmasInfo() {
+  return { id: PROMO_CHRISTMAS.id, active: promoChristmasActive(), credits: PROMO_CHRISTMAS.credits, priceIdr: PROMO_CHRISTMAS.priceIdr, endsAt: PROMO_CHRISTMAS.endsAt };
+}
 function paymentSettings() {
   const v = db.paymentSettings || {};
   return { bankName: String(v.bankName || ''), accountNumber: String(v.accountNumber || ''), accountName: String(v.accountName || ''), updatedBy: v.updatedBy || '', updatedAt: v.updatedAt || null };
@@ -781,7 +790,7 @@ function expirePayments() {
 }
 function publicPayment(pay, admin) {
   return {
-    id: pay.id, username: pay.username, quantity: pay.quantity, credits: pay.credits,
+    id: pay.id, username: pay.username, quantity: pay.quantity, credits: pay.credits, promo: pay.promo || '',
     baseAmount: pay.baseAmount, uniqueCode: pay.uniqueCode, totalAmount: pay.totalAmount,
     bankName: pay.bankName, accountNumber: pay.accountNumber, accountName: pay.accountName,
     status: pay.status, createdAt: pay.createdAt, expiresAt: pay.expiresAt,
@@ -1195,11 +1204,11 @@ const server = http.createServer(async (req, res) => {
 
     // ---------- API JSON untuk UI React ----------
     if (p === '/api/bootstrap' && req.method === 'GET') {
-      if (user && user.banned) return sendJson(res, 200, { ok: true, user: null, orders: [], banned: true, buyCreditFormUrl: BUY_CREDIT_FORM_URL, paymentReady: paymentReady(), serviceOn: db.serviceOn !== false });
+      if (user && user.banned) return sendJson(res, 200, { ok: true, user: null, orders: [], banned: true, buyCreditFormUrl: BUY_CREDIT_FORM_URL, paymentReady: paymentReady(), promoChristmas: promoChristmasInfo(), serviceOn: db.serviceOn !== false });
       const orders = !user ? [] : (user.isAdmin ? db.orders : db.orders.filter(o => o.username === user.username));
       // Substatus AI + narator + sumber riset hanya untuk admin.
       const mapOrder = user && user.isAdmin ? adminOrder : publicOrder;
-      return sendJson(res, 200, { ok: true, user: publicUser(user), orders: orders.map(mapOrder), banned: false, buyCreditFormUrl: BUY_CREDIT_FORM_URL, paymentReady: paymentReady(), serviceOn: db.serviceOn !== false });
+      return sendJson(res, 200, { ok: true, user: publicUser(user), orders: orders.map(mapOrder), banned: false, buyCreditFormUrl: BUY_CREDIT_FORM_URL, paymentReady: paymentReady(), promoChristmas: promoChristmasInfo(), serviceOn: db.serviceOn !== false });
     }
     if (p === '/api/admin/service' && req.method === 'POST') {
       if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
@@ -1317,14 +1326,19 @@ const server = http.createServer(async (req, res) => {
       if (!user) return apiError(res, 401, 'Silakan masuk dulu.');
       expirePayments();
       const mine = (db.payments || []).filter(x => x.username === user.username).sort((a, b) => b.createdAt - a.createdAt).slice(0, 30);
-      return sendJson(res, 200, { ok: true, paymentReady: paymentReady(), payments: mine.map(publicPayment) });
+      return sendJson(res, 200, { ok: true, paymentReady: paymentReady(), promoChristmas: promoChristmasInfo(), payments: mine.map(publicPayment) });
     }
     if (p === '/api/payments' && req.method === 'POST') {
       if (!user) return apiError(res, 401, 'Silakan masuk dulu.');
       if (user.banned) return apiError(res, 403, 'Akun ini diblokir dan tidak bisa membeli kredit.');
       if (!paymentReady()) return apiError(res, 503, 'Pembayaran sedang disiapkan dan belum bisa dipakai.');
       const body = await readJson(req);
-      const quantity = Number(body.quantity);
+      // Promo Christmas paket tetap: harga dan kredit ditentukan server,
+      // quantity dari client diabaikan untuk tagihan promo.
+      const isPromo = body.promo === PROMO_CHRISTMAS.id;
+      if (body.promo && !isPromo) return apiError(res, 400, 'Promo tidak dikenal.');
+      if (isPromo && !promoChristmasActive()) return apiError(res, 410, 'Promo Christmas sudah berakhir pada 6 Januari 2027 pukul 23.59 WIB.');
+      const quantity = isPromo ? PROMO_CHRISTMAS.credits / 10 : Number(body.quantity);
       if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) return apiError(res, 400, 'Quantity harus bilangan bulat 1–100.');
       expirePayments();
       if (!Array.isArray(db.payments)) db.payments = [];
@@ -1333,7 +1347,7 @@ const server = http.createServer(async (req, res) => {
       if (!user.isAdmin && !rateLimit('pay-user:' + user.username, 5, 60 * 60 * 1000)) return apiError(res, 429, 'Terlalu banyak tagihan dibuat dalam sejam. Coba lagi nanti.');
       const ip = clientIp(req);
       if (!user.isAdmin && ip && !rateLimit('pay-ip:' + ip, 10, 60 * 60 * 1000)) return apiError(res, 429, 'Terlalu banyak tagihan dari jaringan ini. Coba lagi nanti.');
-      const baseAmount = creditPriceIdr(quantity);
+      const baseAmount = isPromo ? PROMO_CHRISTMAS.priceIdr : creditPriceIdr(quantity);
       // Alokasi deterministik anti-bentrok: total tidak boleh sama dengan tagihan
       // menunggu mana pun, dan tidak dipakai ulang selama 72 jam sesudah tagihan
       // lain selesai/ditolak/kedaluwarsa agar transfer terlambat tidak ambigu.
@@ -1353,7 +1367,8 @@ const server = http.createServer(async (req, res) => {
       const settings = paymentSettings();
       db.paymentSeq = (db.paymentSeq || 1000) + 1;
       const pay = {
-        id: 'PAY-' + db.paymentSeq, username: user.username, quantity, credits: quantity * 10,
+        id: 'PAY-' + db.paymentSeq, username: user.username, quantity, credits: isPromo ? PROMO_CHRISTMAS.credits : quantity * 10,
+        promo: isPromo ? PROMO_CHRISTMAS.id : '',
         baseAmount, uniqueCode, totalAmount: baseAmount + uniqueCode,
         bankName: settings.bankName, accountNumber: settings.accountNumber, accountName: settings.accountName,
         status: 'menunggu', createdAt: Date.now(), expiresAt: Date.now() + PAYMENT_EXPIRY_MS,
@@ -1438,7 +1453,7 @@ const server = http.createServer(async (req, res) => {
         pay.reviewedBy = user.username;
         pay.reviewedAt = Date.now();
         pay.creditedAt = Date.now();
-        auditLog('payment_approve', pay.username, user.username, `${pay.id} disetujui: +${pay.credits} kredit, saldo ${target.credits}. Total transfer Rp${pay.totalAmount.toLocaleString('id-ID')}.`);
+        auditLog('payment_approve', pay.username, user.username, `${pay.id} disetujui${pay.promo ? ' (Promo Christmas)' : ''}: +${pay.credits} kredit, saldo ${target.credits}. Total transfer Rp${pay.totalAmount.toLocaleString('id-ID')}.`);
         saveDb();
         return sendJson(res, 200, { ok: true, payment: publicPayment(pay, true) });
       }

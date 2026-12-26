@@ -169,6 +169,7 @@ export interface Payment {
   username: string;
   quantity: number;
   credits: number;
+  promo?: string;
   baseAmount: number;
   uniqueCode: number;
   totalAmount: number;
@@ -195,6 +196,13 @@ export interface Payment {
     textChars: number;
   } | null;
 }
+export interface PromoChristmas {
+  id: string;
+  active: boolean;
+  credits: number;
+  priceIdr: number;
+  endsAt: number;
+}
 export interface PaymentSettings {
   bankName: string;
   accountNumber: string;
@@ -210,6 +218,7 @@ interface Store {
   banned: boolean;
   buyCreditFormUrl: string;
   paymentReady: boolean;
+  promoChristmas: PromoChristmas | null;
   serviceOn: boolean;
   adminSetService: (on: boolean) => Promise<{ ok: boolean; serviceOn?: boolean; error?: string }>;
   refresh: () => Promise<void>;
@@ -231,7 +240,7 @@ interface Store {
   adminSetBan: (username: string, banned: boolean, reason: string) => Promise<{ ok: boolean; user?: AdminUser; error?: string }>;
   adminAudit: () => Promise<{ ok: boolean; audit?: AuditEntry[]; error?: string }>;
   myPayments: () => Promise<{ ok: boolean; paymentReady?: boolean; payments?: Payment[]; error?: string }>;
-  createPayment: (quantity: number) => Promise<{ ok: boolean; payment?: Payment; error?: string }>;
+  createPayment: (quantity: number, promo?: boolean) => Promise<{ ok: boolean; payment?: Payment; error?: string }>;
   uploadProof: (id: string, file: File) => Promise<{ ok: boolean; payment?: Payment; error?: string }>;
   adminPayments: (status?: string) => Promise<{ ok: boolean; settings?: PaymentSettings; paymentReady?: boolean; payments?: Payment[]; error?: string }>;
   adminSavePaymentSettings: (v: PaymentSettings) => Promise<{ ok: boolean; settings?: PaymentSettings; paymentReady?: boolean; error?: string }>;
@@ -277,6 +286,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [banned, setBanned] = useState(false);
   const [buyCreditFormUrl, setBuyCreditFormUrl] = useState("");
   const [paymentReady, setPaymentReady] = useState(false);
+  const [promoChristmas, setPromoChristmas] = useState<PromoChristmas | null>(null);
   const [serviceOn, setServiceOn] = useState(true);
 
   const inflightRef = useRef(false);
@@ -298,6 +308,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setBanned(!!d.banned);
         setBuyCreditFormUrl(typeof d.buyCreditFormUrl === "string" ? d.buyCreditFormUrl : "");
         setPaymentReady(!!d.paymentReady);
+        setPromoChristmas(d.promoChristmas && typeof d.promoChristmas === "object" ? d.promoChristmas : null);
         setServiceOn(d.serviceOn !== false);
       }
       setReady(true);
@@ -358,6 +369,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     banned,
     buyCreditFormUrl,
     paymentReady,
+    promoChristmas,
     serviceOn,
     async adminSetService(on) {
       const r = await api("/api/admin/service", jsonInit({ on }));
@@ -453,8 +465,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     async myPayments() {
       return api("/api/payments/me");
     },
-    async createPayment(quantity) {
-      return api("/api/payments", jsonInit({ quantity }));
+    async createPayment(quantity, promo) {
+      return api("/api/payments", jsonInit(promo ? { promo: "christmas-2026" } : { quantity }));
     },
     async uploadProof(id, file) {
       const fd = new FormData();

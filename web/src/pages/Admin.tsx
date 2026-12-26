@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, navigate } from "../lib/router";
 import { STATUS_CLASS, STATUS_LABEL, TEMPLATE_LABEL, TTS_VOICES, fmtTime, useStore } from "../lib/store";
 import type { AdminUser, AiConfig, AiTestResult, AuditEntry, Order, Payment, PaymentSettings } from "../lib/store";
@@ -229,6 +229,19 @@ function AdminPayments() {
   const { adminPayments, adminSavePaymentSettings, adminApprovePayment, adminRejectPayment } = useStore();
   const toast = useToast();
   const [settings, setSettings] = useState<PaymentSettings>({ bankName: "", accountNumber: "", accountName: "" });
+  // Nilai terakhir dari server. Draft form (settings) hanya disinkronkan dari
+  // server bila admin tidak sedang mengedit, supaya polling 10 detik tidak
+  // menimpa ketikan yang belum disimpan.
+  const [savedSettings, setSavedSettings] = useState<PaymentSettings>({ bankName: "", accountNumber: "", accountName: "" });
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const savedRef = useRef(savedSettings);
+  savedRef.current = savedSettings;
+  const settingsFocusedRef = useRef(false);
+  const settingsDirty =
+    settings.bankName !== savedSettings.bankName ||
+    settings.accountNumber !== savedSettings.accountNumber ||
+    settings.accountName !== savedSettings.accountName;
   const [ready, setReady] = useState(false);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [filter, setFilter] = useState<Payment["status"] | "">("");
@@ -239,7 +252,16 @@ function AdminPayments() {
   const load = async (status = filter) => {
     const r = await adminPayments(status || undefined);
     if (r.ok) {
-      if (r.settings) setSettings(r.settings);
+      if (r.settings) {
+        const draft = settingsRef.current;
+        const saved = savedRef.current;
+        const dirty =
+          draft.bankName !== saved.bankName ||
+          draft.accountNumber !== saved.accountNumber ||
+          draft.accountName !== saved.accountName;
+        setSavedSettings(r.settings);
+        if (!dirty && !settingsFocusedRef.current) setSettings(r.settings);
+      }
       setReady(!!r.paymentReady);
       setPayments(r.payments || []);
     } else if (r.error) toast(r.error, "error");
@@ -268,6 +290,10 @@ function AdminPayments() {
     if (!r.ok) {
       toast(r.error || "Gagal menyimpan rekening.", "error");
       return;
+    }
+    if (r.settings) {
+      setSavedSettings(r.settings);
+      setSettings(r.settings);
     }
     toast(r.paymentReady ? "Rekening tersimpan, checkout aktif." : "Checkout dinonaktifkan.");
     load();
@@ -313,7 +339,15 @@ function AdminPayments() {
             ? "Checkout beli kredit aktif memakai rekening di bawah. Tagihan yang sudah dibuat tetap memakai rekening saat tagihan dibuat."
             : "Checkout beli kredit nonaktif sampai bank, nomor rekening, dan nama pemilik diisi lengkap di sini."}
         </p>
-        <div className="pay-settings">
+        <div
+          className="pay-settings"
+          onFocus={() => {
+            settingsFocusedRef.current = true;
+          }}
+          onBlur={() => {
+            settingsFocusedRef.current = false;
+          }}
+        >
           <div className="field">
             <label className="label" htmlFor="pay-bank">Nama bank</label>
             <input id="pay-bank" className="input" value={settings.bankName} onChange={(e) => setSettings({ ...settings, bankName: e.target.value })} placeholder="mis. BCA / BRI / DANA" autoComplete="off" />
@@ -330,10 +364,15 @@ function AdminPayments() {
         <button type="button" className="btn btn-ink btn-noico" disabled={busy} onClick={saveSettings}>
           Simpan rekening
         </button>
-        {settings.updatedBy && (
+        {settingsDirty && (
           <p className="muted" style={{ marginTop: 10, fontSize: 13 }}>
-            Terakhir diubah {settings.updatedBy}
-            {settings.updatedAt ? ` · ${fmtTime(settings.updatedAt)}` : ""}. Kosongkan ketiganya lalu simpan untuk menonaktifkan checkout.
+            Ada perubahan belum disimpan. Isianmu tidak akan tertimpa pembaruan otomatis sebelum kamu menekan Simpan rekening.
+          </p>
+        )}
+        {savedSettings.updatedBy && (
+          <p className="muted" style={{ marginTop: 10, fontSize: 13 }}>
+            Terakhir diubah {savedSettings.updatedBy}
+            {savedSettings.updatedAt ? ` · ${fmtTime(savedSettings.updatedAt)}` : ""}. Kosongkan ketiganya lalu simpan untuk menonaktifkan checkout.
           </p>
         )}
       </section>
@@ -363,7 +402,7 @@ function AdminPayments() {
               <article className="pay-row" key={pay.id}>
                 <div>
                   <b>
-                    {pay.id} · {pay.username} · {pay.credits} kredit
+                    {pay.id} · {pay.username} · {pay.credits} kredit{pay.promo ? " · Promo Christmas" : ""}
                   </b>
                   <span>
                     Total {rupiahAdmin(pay.totalAmount)} (harga {rupiahAdmin(pay.baseAmount)} + kode unik {pay.uniqueCode}) ·{" "}
