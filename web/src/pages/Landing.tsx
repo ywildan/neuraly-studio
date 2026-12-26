@@ -392,6 +392,13 @@ const RESULT_SLIDES = [
     poster: "/assets/creative-suite-poster.jpg",
     lead: "Video hasil order sungguhan dengan template Creative Suite Reimagined: editorial berani, warm canvas, coral, cobalt, dan acid lime. Tekan play untuk melihatnya bergerak.",
   },
+  {
+    template: "Kertas Warna",
+    duration: "69 detik",
+    src: "/assets/kertas-warna-preview.mp4",
+    poster: "/assets/kertas-warna-poster.jpg",
+    lead: "Video hasil order sungguhan dengan template Kertas Warna: kolase kertas krem, stiker warna, dan kartu bergerak mengikuti penjelasan cara ikan bernapas di dalam air. Tekan play untuk melihatnya.",
+  },
 ];
 
 function ResultPreview() {
@@ -456,7 +463,7 @@ function ResultPreview() {
                 src={s.src}
                 poster={s.poster}
                 controls={i === idx}
-                preload="metadata"
+                preload={i === idx ? "metadata" : "none"}
                 playsInline
                 hidden={i !== idx}
                 aria-label={`Contoh hasil template ${s.template}`}

@@ -2851,6 +2851,8 @@ const server = http.createServer(async (req, res) => {
       '/assets/ink-azure-poster.jpg': ['ink-azure-poster.jpg', 'image/jpeg'],
       '/assets/creative-suite-preview.mp4': ['creative-suite-preview.mp4', 'video/mp4'],
       '/assets/creative-suite-poster.jpg': ['creative-suite-poster.jpg', 'image/jpeg'],
+      '/assets/kertas-warna-preview.mp4': ['kertas-warna-preview.mp4', 'video/mp4'],
+      '/assets/kertas-warna-poster.jpg': ['kertas-warna-poster.jpg', 'image/jpeg'],
     }[p];
     if (publicAsset && req.method === 'GET') {
       // Aset disimpan sebagai .b64 di repo (snapshot push teks) dan di-decode
@@ -2864,7 +2866,6 @@ const server = http.createServer(async (req, res) => {
       const size = assetBuf.length;
       const headers = { 'Content-Type': publicAsset[1], 'Cache-Control': 'public, max-age=86400', 'Accept-Ranges': 'bytes' };
       const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ''));
-      if (!range || range[1] === '0' || range[1] === '') { auditLog(inline ? 'result_preview' : 'result_download', order.id, user.username, `Hasil versi ${picked.version} ${inline ? 'dipreview' : 'diunduh'}.`); saveDb(); }
       if (range && (range[1] || range[2])) {
         let start = range[1] ? parseInt(range[1], 10) : Math.max(0, size - parseInt(range[2], 10));
         let end = range[1] && range[2] ? Math.min(parseInt(range[2], 10), size - 1) : size - 1;
@@ -4103,6 +4104,7 @@ const server = http.createServer(async (req, res) => {
         'Cache-Control': 'private, no-store',
       };
       const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ''));
+      if (!range || range[1] === '0' || range[1] === '') { auditLog(inline ? 'result_preview' : 'result_download', order.id, user.username, `Hasil versi ${picked.version} ${inline ? 'dipreview' : 'diunduh'}.`); saveDb(); }
       if (range && (range[1] || range[2])) {
         let start = range[1] ? parseInt(range[1], 10) : Math.max(0, size - parseInt(range[2], 10));
         let end = range[1] && range[2] ? Math.min(parseInt(range[2], 10), size - 1) : size - 1;
