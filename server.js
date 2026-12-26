@@ -680,6 +680,23 @@ async function postChatCompletions(provider, payload, timeoutMs) {
   }
   return last;
 }
+// Sebagian provider menempel ekor SSE "data: [DONE]" sesudah JSON chat
+// completions (openagentic.id), atau membalas SSE penuh walau stream tidak
+// diminta. Terima keduanya; JSON rusak tetap dianggap non-JSON.
+function parseChatCompletionJson(raw) {
+  const t = String(raw || '').trim();
+  if (!t) return null;
+  try { return JSON.parse(t); } catch {}
+  const stripped = t.replace(/(\r?\n)?data:\s*\[DONE\]\s*$/i, '').trim();
+  if (stripped !== t) { try { return JSON.parse(stripped); } catch {} }
+  let last = null;
+  for (const line of t.split(/\r?\n/)) {
+    const m = /^data:\s*(.+)$/.exec(line.trim());
+    if (!m || m[1].trim() === '[DONE]') continue;
+    try { const j = JSON.parse(m[1]); if (j && j.choices) last = j; } catch {}
+  }
+  return last;
+}
 async function callTextProvider(provider, system, user, timeoutMs) {
   let out;
   try {
@@ -696,8 +713,7 @@ async function callTextProvider(provider, system, user, timeoutMs) {
     throw new TextAiError(info.message, res.status, parseRetryAfterMs(res), info);
   }
   const raw = await res.text().catch(() => '');
-  let data = null;
-  try { data = JSON.parse(raw); } catch {}
+  const data = parseChatCompletionJson(raw);
   if (!data) {
     throw new TextAiError(
       `Respons ${provider.label} bukan JSON (HTTP ${res.status}), periksa base URL provider.`,
