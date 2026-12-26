@@ -2209,7 +2209,7 @@ const server = http.createServer(async (req, res) => {
       }
       try {
         const out = await postChatCompletions(provider,
-          { model: provider.model, max_tokens: 1, messages: [{ role: 'user', content: 'ping' }] }, 30000);
+          { model: provider.model, max_tokens: 1, messages: [{ role: 'user', content: 'ping' }] }, 60000);
         const r = out.res;
         if (!r.ok) {
           const info = await readProviderError(r, provider.label);
