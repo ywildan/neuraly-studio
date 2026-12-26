@@ -75,6 +75,57 @@ function saveDb() {
 loadDb();
 
 function findUser(username) { return db.users.find(u => u.username === username); }
+
+// ---------- Jadwal layanan (WIB) ----------
+// Order baru hanya diterima pada sesi layanan Asia/Jakarta berikut, dihitung
+// server. Batas mulai inklusif, batas akhir eksklusif (09.00 boleh, 12.00
+// tidak). Switch layanan di panel (db.serviceOn) tetap menang: OFF berarti
+// tutup walau sedang jam layanan; ON tetap dibatasi jadwal ini.
+const SERVICE_SESSIONS = [
+  { name: 'Pagi', start: 9 * 60, end: 12 * 60, label: '09.00–12.00' },
+  { name: 'Sore', start: 15 * 60, end: 18 * 60, label: '15.00–18.00' },
+  { name: 'Malam', start: 20 * 60, end: 23 * 60, label: '20.00–23.00' },
+];
+const wibClockFmt = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Jakarta', hourCycle: 'h23',
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit',
+});
+function wibParts(now) {
+  const parts = {};
+  for (const p of wibClockFmt.formatToParts(now || new Date())) parts[p.type] = p.value;
+  const hour = Number(parts.hour) % 24;
+  const minute = Number(parts.minute);
+  return {
+    dateKey: `${parts.year}-${parts.month}-${parts.day}`,
+    hour, minute, second: Number(parts.second),
+    minutes: hour * 60 + minute,
+    clock: `${String(hour).padStart(2, '0')}.${String(minute).padStart(2, '0')}`,
+  };
+}
+function serviceScheduleInfo(now) {
+  const wib = wibParts(now);
+  const currentIdx = SERVICE_SESSIONS.findIndex(s => wib.minutes >= s.start && wib.minutes < s.end);
+  let nextIdx = SERVICE_SESSIONS.findIndex(s => wib.minutes < s.start);
+  let nextTomorrow = false;
+  if (nextIdx === -1) { nextIdx = 0; nextTomorrow = true; }
+  const pub = (s, extra) => ({ name: s.name, label: s.label, startLabel: s.label.slice(0, 5), endLabel: s.label.slice(6), ...extra });
+  return {
+    timeZone: 'Asia/Jakarta',
+    nowWib: wib.clock,
+    dateWib: wib.dateKey,
+    inSession: currentIdx !== -1,
+    current: currentIdx === -1 ? null : pub(SERVICE_SESSIONS[currentIdx]),
+    next: pub(SERVICE_SESSIONS[nextIdx], { tomorrow: nextTomorrow }),
+    sessions: SERVICE_SESSIONS.map(s => pub(s)),
+  };
+}
+// Keadaan efektif penerimaan order baru: switch ON dan sedang jam layanan.
+function orderGate(now) {
+  const schedule = serviceScheduleInfo(now);
+  const serviceOn = db.serviceOn !== false;
+  return { serviceOn, orderOpen: serviceOn && schedule.inSession, schedule };
+}
 function auditLog(action, target, by, detail) {
   if (!Array.isArray(db.auditLog)) db.auditLog = [];
   db.auditLog.push({ at: Date.now(), action, target, by, detail: String(detail || '').slice(0, 300) });
@@ -1061,6 +1112,11 @@ function telegramProofText(pay) {
 // Buat order dari fields+files terparse. Mengembalikan order atau melempar {status,message}.
 function createOrder(user, fields, files, ip) {
   if (db.serviceOn === false) throw Object.assign(new Error('Layanan sedang tutup sementara dan tidak menerima order baru. Order yang sudah berjalan tetap diproses.'), { status: 503 });
+  const gate = orderGate();
+  if (!gate.schedule.inSession) {
+    const n = gate.schedule.next;
+    throw Object.assign(new Error(`Order baru hanya diterima pada jam layanan 09.00–12.00, 15.00–18.00, dan 20.00–23.00 WIB. Sekarang pukul ${gate.schedule.nowWib} WIB, sesi berikutnya mulai pukul ${n.startLabel} WIB ${n.tomorrow ? 'besok' : 'hari ini'}. Order yang sudah berjalan tetap diproses.`), { status: 503 });
+  }
   const topic = String(fields.topic || '').trim();
   const template = ['andalan', 'ink-azure', 'kertas-warna', 'sendiri'].includes(fields.template) ? fields.template : 'andalan';
   const templateDesc = String(fields.templateDesc || '').trim();
@@ -1265,7 +1321,8 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/queue/public' && req.method === 'GET') {
       res.setHeader('Cache-Control', 'no-store');
-      return sendJson(res, 200, { ...publicQueue(!!user), serviceOn: db.serviceOn !== false });
+      const gate = orderGate();
+      return sendJson(res, 200, { ...publicQueue(!!user), serviceOn: gate.serviceOn, orderOpen: gate.orderOpen, serviceSchedule: gate.schedule });
     }
     if (p === '/auth/google' && req.method === 'GET') {
       if (!googleConfigured()) return redirect(res, '/login?auth_error=google_not_configured');
@@ -1361,11 +1418,12 @@ const server = http.createServer(async (req, res) => {
 
     // ---------- API JSON untuk UI React ----------
     if (p === '/api/bootstrap' && req.method === 'GET') {
-      if (user && user.banned) return sendJson(res, 200, { ok: true, user: null, orders: [], banned: true, buyCreditFormUrl: BUY_CREDIT_FORM_URL, paymentReady: paymentReady(), promoChristmas: promoChristmasInfo(), serviceOn: db.serviceOn !== false });
+      const gate = orderGate();
+      if (user && user.banned) return sendJson(res, 200, { ok: true, user: null, orders: [], banned: true, buyCreditFormUrl: BUY_CREDIT_FORM_URL, paymentReady: paymentReady(), promoChristmas: promoChristmasInfo(), serviceOn: gate.serviceOn, orderOpen: gate.orderOpen, serviceSchedule: gate.schedule });
       const orders = !user ? [] : (user.isAdmin ? db.orders : db.orders.filter(o => o.username === user.username));
       // Substatus AI + narator + sumber riset hanya untuk admin.
       const mapOrder = user && user.isAdmin ? adminOrder : publicOrder;
-      return sendJson(res, 200, { ok: true, user: publicUser(user), orders: orders.map(mapOrder), banned: false, buyCreditFormUrl: BUY_CREDIT_FORM_URL, paymentReady: paymentReady(), promoChristmas: promoChristmasInfo(), serviceOn: db.serviceOn !== false });
+      return sendJson(res, 200, { ok: true, user: publicUser(user), orders: orders.map(mapOrder), banned: false, buyCreditFormUrl: BUY_CREDIT_FORM_URL, paymentReady: paymentReady(), promoChristmas: promoChristmasInfo(), serviceOn: gate.serviceOn, orderOpen: gate.orderOpen, serviceSchedule: gate.schedule });
     }
     if (p === '/api/admin/service' && req.method === 'POST') {
       if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
@@ -1374,7 +1432,8 @@ const server = http.createServer(async (req, res) => {
       db.serviceOn = body.on;
       auditLog(body.on ? 'layanan-dinyalakan' : 'layanan-dimatiakan', 'layanan', user.username, body.on ? 'Order baru dibuka lagi.' : 'Order baru ditolak; order berjalan tetap diproses.');
       saveDb();
-      return sendJson(res, 200, { ok: true, serviceOn: db.serviceOn });
+      const gate = orderGate();
+      return sendJson(res, 200, { ok: true, serviceOn: gate.serviceOn, orderOpen: gate.orderOpen, serviceSchedule: gate.schedule });
     }
     if (p === '/api/admin/users' && req.method === 'GET') {
       if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');

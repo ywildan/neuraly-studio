@@ -14,7 +14,7 @@ const TABS: { k: "semua" | Status; l: string }[] = [
 ];
 
 export default function Dashboard() {
-  const { user, orders, queuePosition, serviceOn } = useStore();
+  const { user, orders, queuePosition, serviceOn, orderOpen, serviceSchedule } = useStore();
   const [tab, setTab] = useState<"semua" | Status>("semua");
 
   if (!user) {
@@ -35,7 +35,7 @@ export default function Dashboard() {
             Halo, <em>{user.username}.</em>
           </h1>
         </div>
-      {serviceOn ? (
+      {orderOpen ? (
           <Link className="btn btn-lg btn-halo" to="/order/new">
             <Go>Order baru</Go>
           </Link>
@@ -45,6 +45,12 @@ export default function Dashboard() {
           </span>
         )}
       </div>
+      {serviceOn && !orderOpen && serviceSchedule && (
+        <p className="sched-note" role="status">
+          Di luar jam layanan (sekarang {serviceSchedule.nowWib} WIB). Order baru dibuka lagi pukul {serviceSchedule.next.startLabel} WIB
+          {serviceSchedule.next.tomorrow ? " besok" : " hari ini"}; order yang sudah berjalan tetap diproses.
+        </p>
+      )}
 
       <section className="balance-grid">
         <div className="balance">
@@ -82,7 +88,7 @@ export default function Dashboard() {
       {shown.length === 0 ? (
         <div style={{ marginTop: 28 }}>
           <Empty title="Belum ada order" text="Video pertamamu tinggal isi form, cuma butuh satu menit.">
-            {serviceOn ? (
+            {orderOpen ? (
               <Link className="btn btn-halo" to="/order/new">
                 <Go>Buat order pertama</Go>
               </Link>

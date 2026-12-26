@@ -27,7 +27,7 @@ export function Logo() {
 }
 
 export function Header() {
-  const { user, logout, banned, serviceOn } = useStore();
+  const { user, logout, banned, orderOpen } = useStore();
   const toast = useToast();
   const route = useRoute();
   const [open, setOpen] = useState(false);
@@ -68,7 +68,7 @@ export function Header() {
       <Link to="/dashboard" className={`text-btn ${route === "/dashboard" ? "on" : ""}`}>
         Dashboard
       </Link>
-      {serviceOn ? (
+      {orderOpen ? (
         <Link to="/order/new" className={`text-btn ${route === "/order/new" ? "on" : ""}`}>
           Order baru
         </Link>
@@ -133,7 +133,7 @@ export function Header() {
         {user ? (
           <>
             <Link to="/dashboard">Dashboard</Link>
-            {serviceOn ? <Link to="/order/new">Order baru</Link> : <span className="link-grey" aria-disabled="true">Order baru</span>}
+            {orderOpen ? <Link to="/order/new">Order baru</Link> : <span className="link-grey" aria-disabled="true">Order baru</span>}
             <Link to="/beli-kredit">Beli kredit</Link>
             {user.isAdmin && <Link to="/admin">Admin</Link>}
             <button onClick={doLogout}>Keluar</button>
@@ -163,7 +163,7 @@ export function Header() {
 }
 
 export function Footer() {
-  const { user, serviceOn } = useStore();
+  const { user, orderOpen } = useStore();
   const route = useRoute();
   return (
     <footer className="footer">
@@ -201,7 +201,7 @@ export function Footer() {
                     <Link to="/dashboard">Dashboard</Link>
                   </li>
                   <li>
-                    {serviceOn ? <Link to="/order/new">Order baru</Link> : <span className="link-grey" aria-disabled="true">Order baru</span>}
+                    {orderOpen ? <Link to="/order/new">Order baru</Link> : <span className="link-grey" aria-disabled="true">Order baru</span>}
                   </li>
                   <li>
                     <Link to="/beli-kredit">Beli kredit</Link>

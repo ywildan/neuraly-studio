@@ -3442,3 +3442,41 @@ html[data-theme="dark"] .service-badge.off{background:#2d1212;color:#ff9c9c;bord
   .promo-badge{font-size:12px;padding:7px 13px}
   .promo-deadline{font-size:14px}
 }
+
+/* ───────────────────────── pop-up jadwal layanan ───────────────────────── */
+.sched-backdrop{position:fixed;inset:0;z-index:300;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(10,20,48,.55);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);animation:sched-fade .3s var(--ease)}
+.sched-card{position:relative;width:100%;max-width:440px;max-height:calc(100dvh - 36px);overflow-y:auto;border-radius:28px;border:1px solid var(--line-2);background:var(--grad-soft);box-shadow:var(--shadow-md);padding:34px 32px 30px;animation:sched-pop .38s var(--ease)}
+.sched-close{position:absolute;top:14px;right:14px;width:42px;height:42px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:26px;line-height:1;color:var(--ink-2);background:rgba(255,255,255,.75);border:1px solid var(--line);transition:background .2s,color .2s}
+.sched-close:hover{background:#fff;color:var(--ink)}
+.sched-title{font-family:var(--display);font-weight:400;letter-spacing:-.025em;line-height:1;font-size:clamp(2.1rem,7vw,2.7rem);margin-top:12px}
+.sched-title em{font-style:italic;color:var(--blue-600)}
+.sched-desc{margin-top:14px;color:var(--ink-2);font-size:16px;line-height:1.55}
+.sched-now{margin-top:16px;padding:11px 16px;border-radius:14px;background:#fff;border:1px solid var(--line);color:var(--ink);font-weight:700;font-size:15px;line-height:1.45}
+.sched-list{margin-top:16px;display:flex;flex-direction:column;gap:10px}
+.sched-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 18px;border-radius:18px;background:rgba(255,255,255,.72);border:1px solid var(--line);color:var(--mute)}
+.sched-row-main{display:flex;flex-direction:column;gap:1px;min-width:0}
+.sched-row-main b{color:var(--ink-2);font-size:16.5px}
+.sched-row-main span{font-family:var(--mono);font-size:14px;letter-spacing:.02em}
+.sched-row.is-current{background:#fff;border-color:var(--blue-300);box-shadow:var(--shadow-sm);color:var(--ink-2)}
+.sched-row.is-current .sched-row-main b{color:var(--ink)}
+.sched-row.is-next{background:#fff;border-color:var(--line-2);color:var(--ink-2)}
+.sched-badge{flex:none;display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:999px;border:1.5px solid var(--blue-300);color:var(--blue-700);font-size:12.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap}
+.sched-badge-live{background:var(--grad);border-color:transparent;color:#fff}
+.sched-badge-live i{width:8px;height:8px;border-radius:50%;background:#fff;animation:sched-pulse 1.6s ease-in-out infinite}
+.sched-foot{margin-top:16px;color:var(--mute);font-size:14.5px;line-height:1.55}
+.sched-ok{margin-top:20px;width:100%}
+.sched-note{margin:0 0 22px;padding:13px 18px;border-radius:16px;background:var(--blue-50);border:1px solid var(--line-2);color:var(--ink-2);font-size:15px;line-height:1.55}
+@keyframes sched-fade{from{opacity:0}to{opacity:1}}
+@keyframes sched-pop{from{opacity:0;transform:translateY(16px) scale(.98)}to{opacity:1;transform:none}}
+@keyframes sched-pulse{0%,100%{opacity:1}50%{opacity:.35}}
+@media (max-width:480px){
+  .sched-backdrop{padding:12px;align-items:flex-end}
+  .sched-card{max-height:calc(100dvh - 24px);border-radius:24px;padding:28px 22px 24px}
+  .sched-row{padding:13px 15px;gap:10px}
+  .sched-badge{font-size:11.5px;padding:5px 10px}
+  .sched-row-main b{font-size:15.5px}
+  .sched-row-main span{font-size:13px}
+}
+@media (prefers-reduced-motion: reduce){
+  .sched-backdrop,.sched-card,.sched-badge-live i{animation:none}
+}

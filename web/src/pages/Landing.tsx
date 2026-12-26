@@ -6,9 +6,172 @@ import type { Status } from "../lib/store";
 import { Go, Reveal } from "../components/ui";
 import { PhoneMock, SCENES } from "../components/PhoneMock";
 
+
+/* ───────── pop-up jadwal layanan (belum login, sekali/hari) ───────── */
+const SCHED_SESSIONS = [
+  { name: "Pagi", start: 9 * 60, end: 12 * 60, label: "09.00–12.00" },
+  { name: "Sore", start: 15 * 60, end: 18 * 60, label: "15.00–18.00" },
+  { name: "Malam", start: 20 * 60, end: 23 * 60, label: "20.00–23.00" },
+];
+const SCHED_STORAGE_KEY = "ns-jadwal-layanan-terakhir";
+const SCHED_DELAY_MS = 3000;
+
+function wibNowParts(now: Date) {
+  const parts: Record<string, string> = {};
+  const fmt = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Jakarta",
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  for (const part of fmt.formatToParts(now)) parts[part.type] = part.value;
+  const hour = Number(parts.hour) % 24;
+  const minute = Number(parts.minute);
+  return {
+    dateKey: `${parts.year}-${parts.month}-${parts.day}`,
+    minutes: hour * 60 + minute,
+    clock: `${String(hour).padStart(2, "0")}.${String(minute).padStart(2, "0")}`,
+  };
+}
+
+function schedState(minutes: number) {
+  const current = SCHED_SESSIONS.findIndex((x) => minutes >= x.start && minutes < x.end);
+  let next = SCHED_SESSIONS.findIndex((x) => minutes < x.start);
+  let nextTomorrow = false;
+  if (next === -1) {
+    next = 0;
+    nextTomorrow = true;
+  }
+  return { current, next, nextTomorrow };
+}
+
+function ServiceSchedulePopup() {
+  const { ready, user } = useStore();
+  const [open, setOpen] = useState(false);
+  const [now, setNow] = useState(() => new Date());
+  const shownRef = useRef(false);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const prevFocusRef = useRef<Element | null>(null);
+
+  // Tampil sesudah 3 detik, hanya pengunjung belum login, sekali per hari
+  // WIB per browser. Penanda localStorage ditulis saat pop-up tampil, jadi
+  // refresh/navigasi di hari yang sama tidak memunculkannya lagi.
+  useEffect(() => {
+    if (!ready || user || shownRef.current) return;
+    let seenToday = false;
+    try {
+      seenToday = window.localStorage.getItem(SCHED_STORAGE_KEY) === wibNowParts(new Date()).dateKey;
+    } catch {
+      seenToday = false;
+    }
+    if (seenToday) return;
+    const t = setTimeout(() => {
+      if (shownRef.current) return;
+      shownRef.current = true;
+      try {
+        window.localStorage.setItem(SCHED_STORAGE_KEY, wibNowParts(new Date()).dateKey);
+      } catch {
+        /* localStorage tidak tersedia: pop-up tetap tampil sekali sesi ini */
+      }
+      setNow(new Date());
+      setOpen(true);
+    }, SCHED_DELAY_MS);
+    return () => clearTimeout(t);
+  }, [ready, user]);
+
+  // Jam WIB + penanda sesi tetap segar selama pop-up terbuka.
+  useEffect(() => {
+    if (!open) return;
+    const t = setInterval(() => setNow(new Date()), 20000);
+    return () => clearInterval(t);
+  }, [open]);
+
+  const close = () => setOpen(false);
+
+  useEffect(() => {
+    if (!open) return;
+    prevFocusRef.current = document.activeElement;
+    closeBtnRef.current?.focus();
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
+      const prev = prevFocusRef.current;
+      if (prev instanceof HTMLElement) prev.focus();
+    };
+  }, [open]);
+
+  if (!open) return null;
+  const wib = wibNowParts(now);
+  const st = schedState(wib.minutes);
+  const statusLine =
+    st.current !== -1
+      ? `Sesi ${SCHED_SESSIONS[st.current].label} WIB sedang berlangsung.`
+      : `Sesi berikutnya mulai pukul ${SCHED_SESSIONS[st.next].label.slice(0, 5)} WIB ${st.nextTomorrow ? "besok" : "hari ini"}.`;
+  return (
+    <div
+      className="sched-backdrop"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
+    >
+      <div className="sched-card" role="dialog" aria-modal="true" aria-labelledby="sched-title" aria-describedby="sched-desc">
+        <button ref={closeBtnRef} type="button" className="sched-close" aria-label="Tutup jadwal layanan" onClick={close}>
+          ×
+        </button>
+        <span className="eyebrow">Neuraly Studio</span>
+        <h2 className="sched-title" id="sched-title">
+          Jadwal <em>layanan</em>
+        </h2>
+        <p className="sched-desc" id="sched-desc">
+          Order baru diterima dan video diproses pada sesi layanan berikut, waktu Indonesia Barat (WIB).
+        </p>
+        <p className="sched-now" role="status">
+          Sekarang pukul {wib.clock} WIB · {statusLine}
+        </p>
+        <ul className="sched-list">
+          {SCHED_SESSIONS.map((x, i) => {
+            const isCurrent = i === st.current;
+            const isNext = st.current === -1 && i === st.next;
+            return (
+              <li key={x.name} className={`sched-row${isCurrent ? " is-current" : ""}${isNext ? " is-next" : ""}`}>
+                <span className="sched-row-main">
+                  <b>Sesi {x.name}</b>
+                  <span>
+                    {x.label} WIB{isNext && st.nextTomorrow ? " · besok" : ""}
+                  </span>
+                </span>
+                {isCurrent && (
+                  <span className="sched-badge sched-badge-live">
+                    <i aria-hidden="true" />
+                    Sedang berlangsung
+                  </span>
+                )}
+                {isNext && <span className="sched-badge">Berikutnya</span>}
+              </li>
+            );
+          })}
+        </ul>
+        <p className="sched-foot">Di luar sesi layanan, tombol order nonaktif dan order baru dibuka lagi pada sesi berikutnya.</p>
+        <button type="button" className="btn btn-noico sched-ok" onClick={close}>
+          <Go icon={false}>Mengerti</Go>
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /* ───────── hero ───────── */
 function Hero() {
-  const { user, serviceOn } = useStore();
+  const { user, orderOpen } = useStore();
   return (
     <section className="hero">
       <div className="wrap hero-inner">
@@ -21,7 +184,7 @@ function Hero() {
             server total {VIDEO_COST + TTS_COST} kredit. Video yang selesai bisa diunduh sebagai MP4 dari dashboard.
           </p>
           <div className="hero-cta" style={{ marginTop: 36 }}>
-            {user && !serviceOn ? (
+            {user && !orderOpen ? (
               <span className="btn btn-lg btn-noico btn-grey" aria-disabled="true">
                 <Go icon={false}>Buat order</Go>
               </span>
@@ -68,6 +231,7 @@ interface PublicQueueOrder {
 }
 interface PublicQueueData {
   serviceOn?: boolean;
+  orderOpen?: boolean;
   counts: { menunggu: number; diproses: number; selesai: number };
   orders: PublicQueueOrder[];
   updatedAt: number;
@@ -460,7 +624,7 @@ function Faq() {
 
 /* ───────── cta ───────── */
 function Cta() {
-  const { user, serviceOn } = useStore();
+  const { user, orderOpen } = useStore();
   return (
     <section className="section tight" style={{ paddingBottom: 96 }}>
       <div className="wrap">
@@ -473,7 +637,7 @@ function Cta() {
               Akun baru dapat {START_CREDITS} kredit. Satu video {VIDEO_COST} kredit dengan voice-over sendiri, atau {VIDEO_COST + TTS_COST}{" "}
               kredit dengan TTS server.
             </p>
-            {user && !serviceOn ? (
+            {user && !orderOpen ? (
               <span className="btn btn-lg btn-noico btn-grey" aria-disabled="true">
                 <Go icon={false}>Buat order</Go>
               </span>
@@ -492,6 +656,7 @@ function Cta() {
 export default function Landing() {
   return (
     <>
+      <ServiceSchedulePopup />
       <Hero />
       <PublicQueue />
       <Template />

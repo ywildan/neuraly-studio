@@ -225,6 +225,23 @@ export interface TelegramStatus {
   updatedAt?: number | null;
 }
 
+export interface ServiceSessionInfo {
+  name: string;
+  label: string;
+  startLabel: string;
+  endLabel: string;
+  tomorrow?: boolean;
+}
+export interface ServiceSchedule {
+  timeZone: string;
+  nowWib: string;
+  dateWib: string;
+  inSession: boolean;
+  current: ServiceSessionInfo | null;
+  next: ServiceSessionInfo;
+  sessions: ServiceSessionInfo[];
+}
+
 interface Store {
   ready: boolean;
   user: User | null;
@@ -234,6 +251,8 @@ interface Store {
   paymentReady: boolean;
   promoChristmas: PromoChristmas | null;
   serviceOn: boolean;
+  orderOpen: boolean;
+  serviceSchedule: ServiceSchedule | null;
   adminSetService: (on: boolean) => Promise<{ ok: boolean; serviceOn?: boolean; error?: string }>;
   refresh: () => Promise<void>;
   logout: () => Promise<void>;
@@ -306,6 +325,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [paymentReady, setPaymentReady] = useState(false);
   const [promoChristmas, setPromoChristmas] = useState<PromoChristmas | null>(null);
   const [serviceOn, setServiceOn] = useState(true);
+  const [orderOpen, setOrderOpen] = useState(true);
+  const [serviceSchedule, setServiceSchedule] = useState<ServiceSchedule | null>(null);
 
   const inflightRef = useRef(false);
   const lastRefreshRef = useRef(0);
@@ -328,6 +349,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setPaymentReady(!!d.paymentReady);
         setPromoChristmas(d.promoChristmas && typeof d.promoChristmas === "object" ? d.promoChristmas : null);
         setServiceOn(d.serviceOn !== false);
+        setOrderOpen(d.orderOpen !== false);
+        setServiceSchedule(d.serviceSchedule && typeof d.serviceSchedule === "object" ? d.serviceSchedule : null);
       }
       setReady(true);
     } finally {
@@ -339,6 +362,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   // Dashboard/detail order auto-update tanpa refresh manual: polling 5 detik
+  // (bootstrap yang sama juga memperbarui orderOpen/jadwal layanan, jadi tombol
+  // order berubah sendiri saat melewati batas jam layanan, maks ~30 detik)
   // selama ada order aktif (menunggu/diproses), 30 detik bila semua selesai,
   // hanya saat tab terlihat. Refresh hanya mengganti data store, jadi form,
   // scroll, dan draft admin tidak terganggu.
@@ -389,9 +414,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     paymentReady,
     promoChristmas,
     serviceOn,
+    orderOpen,
+    serviceSchedule,
     async adminSetService(on) {
       const r = await api("/api/admin/service", jsonInit({ on }));
-      if (r.ok) setServiceOn(!!r.serviceOn);
+      if (r.ok) {
+        setServiceOn(!!r.serviceOn);
+        if (typeof r.orderOpen === "boolean") setOrderOpen(r.orderOpen);
+        if (r.serviceSchedule && typeof r.serviceSchedule === "object") setServiceSchedule(r.serviceSchedule);
+      }
       return r;
     },
     refresh,

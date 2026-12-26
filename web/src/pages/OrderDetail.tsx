@@ -6,7 +6,7 @@ import { Page } from "../components/Layout";
 import NotFound from "./NotFound";
 
 export default function OrderDetail({ id }: { id: string }) {
-  const { user, orders, queuePosition, serviceOn } = useStore();
+  const { user, orders, queuePosition, orderOpen } = useStore();
   if (!user) {
     navigate("/login");
     return null;
@@ -172,7 +172,7 @@ export default function OrderDetail({ id }: { id: string }) {
               <span>Order gagal diproses. {o.refunded ? `Kredit ${o.creditCharged ?? (o.voType === "tts" ? VIDEO_COST + TTS_COST : VIDEO_COST)} sudah dikembalikan.` : ""}</span>
             </div>
           )}
-          {serviceOn ? (
+          {orderOpen ? (
             <Link className="btn btn-ghost btn-block" to="/order/new">
               <Go>Order baru</Go>
             </Link>

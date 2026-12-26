@@ -36,7 +36,7 @@ const RATIOS: { k: NewOrderInput["ratio"]; l: string; w: number }[] = [
 const STEPS = ["Topik / naskah", "Rasio", "Template", "Branding", "Voice-over", "Catatan", "Invoice"];
 
 export default function OrderNew() {
-  const { user, createOrder, activeCount, serviceOn } = useStore();
+  const { user, createOrder, activeCount, serviceOn, orderOpen, serviceSchedule } = useStore();
   const toast = useToast();
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [busy, setBusy] = useState(false);
@@ -519,6 +519,12 @@ export default function OrderNew() {
           </div>
 
           {err && <p className="err">{err}</p>}
+          {serviceOn && !orderOpen && serviceSchedule && (
+            <p className="sched-note" role="status">
+              Di luar jam layanan (sekarang {serviceSchedule.nowWib} WIB). Tombol Buat order aktif lagi pukul {serviceSchedule.next.startLabel} WIB
+              {serviceSchedule.next.tomorrow ? " besok" : " hari ini"}; isian form ini tetap tersimpan selama halaman terbuka.
+            </p>
+          )}
 
           <div className="wizard-nav">
             {step > 0 ? (
@@ -533,7 +539,7 @@ export default function OrderNew() {
                 <Go icon={false}>{returnToInvoice ? "Kembali ke invoice" : step === 5 ? "Lihat invoice" : "Lanjut"}</Go>
               </button>
             ) : (
-              <button key="wizard-submit" type="button" className="btn btn-noico wizard-btn" onClick={createOrderNow} disabled={after < 0 || busy || !serviceOn}>
+              <button key="wizard-submit" type="button" className="btn btn-noico wizard-btn" onClick={createOrderNow} disabled={after < 0 || busy || !orderOpen}>
                 <Go icon={false}>{busy ? "Mengirim…" : "Buat order"}</Go>
               </button>
             )}
