@@ -3542,3 +3542,8 @@ html[data-theme="dark"] .service-badge.off{background:#2d1212;color:#ff9c9c;bord
   .admin-tabs{flex-wrap:wrap;border-radius:22px}
   .admin-tabs button{flex:1 1 30%;min-height:44px;padding:0 6px;font-size:14px}
 }
+
+/* Buat ulang: versi hasil + riwayat permintaan di detail order */
+.rev-version{border:1px solid var(--line,#e3e8f2);border-radius:16px;padding:16px}
+.rev-history{border:1px solid var(--line,#e3e8f2);border-radius:16px;padding:16px}
+@media (max-width:640px){.rev-version,.rev-history{padding:12px}}

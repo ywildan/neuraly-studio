@@ -59,6 +59,63 @@ export interface AiTestResult {
   ttsModelPresent?: boolean | null;
   tts?: { ok: boolean; separate: boolean; modelCount?: number; ttsModelPresent?: boolean | null; error?: string } | null;
 }
+export type RevisionStatus = "menunggu" | "diproses" | "selesai" | "ditolak" | "gagal" | "dibatalkan";
+export type RevisionCategory = "visual" | "teks" | "suara" | "isi" | "lainnya";
+export type RevisionDepth = "render" | "tts" | "full" | "assess";
+export interface ResultVersion {
+  version: number;
+  doneAt: number;
+  expiresAt: number;
+  hasFile: boolean;
+  expired: boolean;
+  link: string;
+  revisionId: string | null;
+}
+export interface Revision {
+  id: string;
+  targetVersion: number;
+  category: RevisionCategory;
+  categoryLabel: string;
+  note: string;
+  status: RevisionStatus;
+  statusLabel: string;
+  free: boolean;
+  cost: number;
+  refunded: boolean;
+  createdAt: number;
+  claimedAt?: number | null;
+  doneAt?: number | null;
+  rejectReason: string;
+  queuePosition?: number | null;
+  depth?: RevisionDepth;
+  depthLabel?: string;
+  ttsVoice?: string;
+  tokenExpires?: number | null;
+  creditLabel?: string;
+  ai?: AiState;
+}
+export interface RevisionInfo {
+  max: number;
+  used: number;
+  nextFree: boolean;
+  nextCost: number;
+  targetVersion: number;
+  canRequest: boolean;
+  reason: string;
+}
+export const REVISION_CATEGORIES: { k: RevisionCategory; l: string }[] = [
+  { k: "visual", l: "Visual/template" },
+  { k: "teks", l: "Teks di layar salah" },
+  { k: "suara", l: "Suara" },
+  { k: "isi", l: "Isi/fakta tidak sesuai" },
+  { k: "lainnya", l: "Lainnya" },
+];
+export const REVISION_DEPTHS: { k: RevisionDepth; l: string }[] = [
+  { k: "render", l: "Render ulang (paket/VO sama)" },
+  { k: "tts", l: "TTS baru narator sama + render ulang" },
+  { k: "full", l: "Riset + narator baru (+ TTS baru bila TTS server) + render ulang" },
+  { k: "assess", l: "Dinilai dulu sebelum mulai" },
+];
 export interface Order {
   id: string;
   username: string;
@@ -86,6 +143,10 @@ export interface Order {
   queuePosition?: number | null;
   tokenExpires?: number | null;
   creditCharged?: number;
+  results?: ResultVersion[];
+  revisions?: Revision[];
+  revisionInfo?: RevisionInfo;
+  resultsStorageBytes?: number;
   ai?: AiState;
 }
 
@@ -320,6 +381,11 @@ interface Store {
   adminApproveCampaign: (id: string) => Promise<{ ok: boolean; submission?: CampaignSubmission; already?: boolean; error?: string }>;
   adminRejectCampaign: (id: string, reason: string) => Promise<{ ok: boolean; submission?: CampaignSubmission; already?: boolean; error?: string }>;
   adminBonusCampaign: (id: string, amount: number, reason: string, bonusKey: string) => Promise<{ ok: boolean; submission?: CampaignSubmission; already?: boolean; error?: string }>;
+  resultsStorageBytes: number;
+  requestRevision: (id: string, body: { category: RevisionCategory; note: string; ttsVoice?: string; requestId: string }) => Promise<{ ok: boolean; error?: string; already?: boolean }>;
+  cancelRevision: (id: string, revisionId: string) => Promise<{ ok: boolean; error?: string }>;
+  adminRevision: (id: string, revisionId: string, action: string, body?: unknown) => Promise<{ ok: boolean; error?: string }>;
+  fetchRevisionPackage: (id: string, revisionId: string) => Promise<{ ok: boolean; package?: string; error?: string }>;
   queuePosition: (o: Order) => number | null;
   activeCount: (username: string) => number;
 }
@@ -364,6 +430,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [serviceOn, setServiceOn] = useState(true);
   const [orderOpen, setOrderOpen] = useState(true);
   const [serviceSchedule, setServiceSchedule] = useState<ServiceSchedule | null>(null);
+  const [resultsStorageBytes, setResultsStorageBytes] = useState(0);
 
   const inflightRef = useRef(false);
   const lastRefreshRef = useRef(0);
@@ -388,6 +455,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setServiceOn(d.serviceOn !== false);
         setOrderOpen(d.orderOpen !== false);
         setServiceSchedule(d.serviceSchedule && typeof d.serviceSchedule === "object" ? d.serviceSchedule : null);
+        if (typeof d.resultsStorageBytes === "number") setResultsStorageBytes(d.resultsStorageBytes);
       }
       setReady(true);
     } finally {
@@ -410,7 +478,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const tick = async () => {
       if (document.visibilityState === "visible") await refresh();
       if (stopped) return;
-      const hasActive = ordersRef.current.some((o) => o.status === "menunggu" || o.status === "diproses");
+      const hasActive = ordersRef.current.some(
+        (o) => o.status === "menunggu" || o.status === "diproses" || (o.revisions || []).some((r) => r.status === "menunggu" || r.status === "diproses"),
+      );
       t = setTimeout(tick, userRef.current && hasActive ? 5000 : 30000);
     };
     t = setTimeout(tick, 5000);
@@ -438,7 +508,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const queuePosition = useCallback((o: Order) => o.queuePosition ?? null, []);
   const activeCount = useCallback(
-    (username: string) => orders.filter((o) => o.username === username && (o.status === "menunggu" || o.status === "diproses")).length,
+    (username: string) =>
+      orders
+        .filter((o) => o.username === username)
+        .reduce((n, o) => n + (o.status === "menunggu" || o.status === "diproses" ? 1 : 0) + (o.revisions || []).filter((r) => r.status === "menunggu" || r.status === "diproses").length, 0),
     [orders],
   );
 
@@ -453,6 +526,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     serviceOn,
     orderOpen,
     serviceSchedule,
+    resultsStorageBytes,
+    async requestRevision(id, body) {
+      const r = await api(`/api/orders/${id}/revisions`, jsonInit(body));
+      if (r.ok) await refresh();
+      return r;
+    },
+    async cancelRevision(id, revisionId) {
+      const r = await api(`/api/orders/${id}/revisions/${revisionId}/cancel`, { method: "POST" });
+      if (r.ok) await refresh();
+      return r;
+    },
+    async adminRevision(id, revisionId, action, body) {
+      const r = await api(`/api/admin/orders/${id}/revisions/${revisionId}/${action}`, body === undefined ? { method: "POST" } : jsonInit(body));
+      if (r.ok) await refresh();
+      return r;
+    },
+    async fetchRevisionPackage(id, revisionId) {
+      return api(`/api/admin/orders/${id}/revisions/${revisionId}/package`);
+    },
     async adminSetService(on) {
       const r = await api("/api/admin/service", jsonInit({ on }));
       if (r.ok) {

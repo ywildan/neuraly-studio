@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, navigate } from "../lib/router";
-import { STATUS_CLASS, STATUS_LABEL, TEMPLATE_LABEL, TTS_VOICES, fmtTime, useStore } from "../lib/store";
-import type { AdminUser, AiConfig, AiTestResult, AuditEntry, CampaignSubmission, Order, Payment, PaymentSettings, TelegramStatus } from "../lib/store";
+import { REVISION_DEPTHS, STATUS_CLASS, STATUS_LABEL, TEMPLATE_LABEL, TTS_VOICES, fmtTime, useStore } from "../lib/store";
+import type { AdminUser, AiConfig, AiTestResult, AuditEntry, CampaignSubmission, Order, Payment, PaymentSettings, Revision, TelegramStatus } from "../lib/store";
 import { useToast } from "../lib/toast";
 import { BackArrow, Counter, Go } from "../components/ui";
 import { Page } from "../components/Layout";
 import NotFound from "./NotFound";
 
 export function AdminList() {
-  const { user, orders: all, fetchAiConfig, testAi, serviceOn, adminSetService } = useStore();
+  const { user, orders: all, fetchAiConfig, testAi, serviceOn, adminSetService, resultsStorageBytes } = useStore();
   const [svcBusy, setSvcBusy] = useState(false);
   const [tab, setTab] = useState<"order" | "pengguna" | "pembayaran" | "campaign" | "notifikasi">("order");
   const [filter, setFilter] = useState<Order["status"] | null>(null);
@@ -25,8 +25,15 @@ export function AdminList() {
   }
   if (!user.isAdmin) return <NotFound code="403" text="Panel admin hanya untuk akun admin." />;
   const orders = [...all].sort((a, b) => b.createdAt - a.createdAt);
-  const visible = filter ? orders.filter((o) => o.status === filter) : orders;
-  const c = (s: Order["status"]) => orders.filter((o) => o.status === s).length;
+  const revisionRows = orders.flatMap((o) => (o.revisions || []).map((r) => ({ order: o, revision: r })));
+  const mixed = [
+    ...orders.map((o) => ({ kind: "order" as const, at: o.createdAt, order: o, revision: null as Revision | null })),
+    ...revisionRows.map(({ order, revision }) => ({ kind: "revision" as const, at: revision.createdAt, order, revision })),
+  ]
+    .filter((row) => !filter || (row.kind === "order" ? row.order.status === filter : row.revision!.status === filter))
+    .sort((a, b) => b.at - a.at);
+  const c = (s: Order["status"]) =>
+    orders.filter((o) => o.status === s).length + revisionRows.filter(({ revision }) => revision.status === s).length;
 
   return (
     <Page>
@@ -118,7 +125,8 @@ export function AdminList() {
           Semua order
         </button>
         <span className="muted">
-          {filter ? `Menampilkan ${visible.length} order berstatus ${STATUS_LABEL[filter]}.` : `Menampilkan semua ${orders.length} order, terbaru paling atas.`}
+          {filter ? `Menampilkan ${mixed.length} baris berstatus ${STATUS_LABEL[filter]}.` : `Menampilkan semua ${orders.length} order + ${revisionRows.length} buat ulang, terbaru paling atas.`}{" "}
+          Total ukuran hasil tersimpan: {(resultsStorageBytes / 1024 / 1024).toFixed(1)} MB.
         </span>
       </div>
       <div className="panel ai-config">
@@ -163,7 +171,7 @@ export function AdminList() {
           </p>
         )}
       </div>
-      {visible.length ? (
+      {mixed.length ? (
         <div className="table-wrap">
           <table className="table">
             <thead>
@@ -176,42 +184,48 @@ export function AdminList() {
               </tr>
             </thead>
             <tbody>
-              {visible.map((o) => (
-                <tr key={o.id}>
-                  <td>
-                    <b className="mono" style={{ color: "var(--blue-700)", fontWeight: 500 }}>
-                      {o.id}
-                    </b>
-                    <br />
-                    <span className="muted" style={{ fontSize: ".82rem" }}>
-                      {fmtTime(o.createdAt)}
-                    </span>
-                  </td>
-                  <td>{o.username}</td>
-                  <td>
-                    {o.topic.slice(0, 70)}
-                    {o.topic.length > 70 ? "…" : ""}
-                    <br />
-                    <span className="muted" style={{ fontSize: ".82rem" }}>
-                      {o.ratio} · VO {o.voType}
-                    </span>
-                  </td>
-                  <td>
-                    <span className={`badge ${STATUS_CLASS[o.status]}`}>{STATUS_LABEL[o.status]}</span>
-                  </td>
-                  <td>
-                    <Link className="btn btn-sm btn-ghost" to={`/admin/order/${o.id}`}>
-                      <Go>Detail</Go>
-                    </Link>
-                  </td>
-                </tr>
-              ))}
+              {mixed.map((row) =>
+                row.kind === "order" ? (
+                  <tr key={row.order.id}>
+                    <td>
+                      <b className="mono" style={{ color: "var(--blue-700)", fontWeight: 500 }}>{row.order.id}</b>
+                      <br />
+                      <span className="muted" style={{ fontSize: ".82rem" }}>{fmtTime(row.order.createdAt)}</span>
+                    </td>
+                    <td>{row.order.username}</td>
+                    <td>
+                      {row.order.topic.slice(0, 70)}{row.order.topic.length > 70 ? "…" : ""}
+                      <br />
+                      <span className="muted" style={{ fontSize: ".82rem" }}>{row.order.ratio} · VO {row.order.voType}</span>
+                    </td>
+                    <td><span className={`badge ${STATUS_CLASS[row.order.status]}`}>{STATUS_LABEL[row.order.status]}</span></td>
+                    <td><Link className="btn btn-sm btn-ghost" to={`/admin/order/${row.order.id}`}><Go>Detail</Go></Link></td>
+                  </tr>
+                ) : (
+                  <tr key={row.revision!.id}>
+                    <td>
+                      <b className="mono" style={{ color: "var(--blue-700)", fontWeight: 500 }}>{row.order.id}</b>
+                      <br />
+                      <span className="badge processing">Buat ulang · Versi {row.revision!.targetVersion}</span>
+                      <br />
+                      <span className="muted" style={{ fontSize: ".82rem" }}>{fmtTime(row.revision!.createdAt)}</span>
+                    </td>
+                    <td>{row.order.username}</td>
+                    <td>
+                      {row.revision!.categoryLabel} · {row.revision!.creditLabel || (row.revision!.free ? "Gratis" : `${row.revision!.cost} kredit`)}
+                      {row.revision!.note ? <><br /><span className="muted" style={{ fontSize: ".82rem" }}>{row.revision!.note.slice(0, 90)}{row.revision!.note.length > 90 ? "…" : ""}</span></> : null}
+                    </td>
+                    <td><span className="badge queue">{row.revision!.statusLabel}</span></td>
+                    <td><Link className="btn btn-sm btn-ghost" to={`/admin/order/${row.order.id}`}><Go>Detail</Go></Link></td>
+                  </tr>
+                ),
+              )}
             </tbody>
           </table>
         </div>
       ) : (
         <p className="muted admin-empty">
-          {filter ? `Tidak ada order berstatus ${STATUS_LABEL[filter]}.` : "Antrean kosong."}
+          {filter ? `Tidak ada baris berstatus ${STATUS_LABEL[filter]}.` : "Antrean kosong."}
         </p>
       )}
         </>
@@ -1057,6 +1071,141 @@ const RESEARCH_LABEL: Record<string, string> = {
   skipped: "Tanpa riset search", thin: "Sumber tipis",
 };
 
+function AdminRevisionCard({ order, revision }: { order: Order; revision: Revision }) {
+  const { adminRevision, fetchRevisionPackage, refresh } = useStore();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [depth, setDepth] = useState(revision.depth || "assess");
+  const [pkg, setPkg] = useState("");
+  const [link, setLink] = useState("");
+  const [draft, setDraft] = useState(revision.ai?.narrator || "");
+  const ai = revision.ai;
+  const aiBusy = ai?.status === "generating" || ai?.research.status === "searching" || ai?.ttsStatus === "generating";
+  useEffect(() => { setDepth(revision.depth || "assess"); }, [revision.depth]);
+  useEffect(() => { if (ai?.narrator) setDraft(ai.narrator); }, [ai?.narrator]);
+  useEffect(() => {
+    if (revision.status === "diproses") fetchRevisionPackage(order.id, revision.id).then((r) => { if (r.ok && r.package) setPkg(r.package); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revision.status, ai?.updatedAt, ai?.ttsStatus]);
+  useEffect(() => {
+    if (!aiBusy) return;
+    const t = setInterval(() => { refresh(); }, 4000);
+    return () => clearInterval(t);
+  }, [aiBusy, refresh]);
+  const run = async (fn: () => Promise<{ ok: boolean; error?: string }>, okMsg: string) => {
+    if (busy) return;
+    setBusy(true);
+    const r = await fn();
+    setBusy(false);
+    toast(r.ok ? okMsg : r.error || "Gagal.", r.ok ? undefined : "error");
+  };
+  const act = (action: string, body?: unknown) => adminRevision(order.id, revision.id, action, body);
+  return (
+    <div className="panel" style={{ marginTop: 24 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+        <h2 className="h3" style={{ margin: 0 }}>Buat ulang · Versi {revision.targetVersion}</h2>
+        <span className="badge queue">{revision.statusLabel}</span>
+      </div>
+      <dl className="dl" style={{ marginTop: 16 }}>
+        <div><dt>Kategori</dt><dd>{revision.categoryLabel}</dd></div>
+        <div><dt>Catatan user</dt><dd>{revision.note || "-"}</dd></div>
+        <div><dt>Kredit</dt><dd>{revision.creditLabel || (revision.free ? "Gratis" : `${revision.cost} kredit`)}</dd></div>
+        <div><dt>Kedalaman</dt><dd>{revision.depthLabel || revision.depth}</dd></div>
+        <div><dt>Diminta</dt><dd>{fmtTime(revision.createdAt)}</dd></div>
+        {revision.rejectReason && <div><dt>Alasan tolak</dt><dd>{revision.rejectReason}</dd></div>}
+      </dl>
+      {revision.status === "menunggu" && (
+        <div style={{ display: "grid", gap: 16, marginTop: 20 }}>
+          <div className="field">
+            <label htmlFor={`depth-${revision.id}`}>Kedalaman (bisa diubah sebelum mulai)</label>
+            <select id={`depth-${revision.id}`} className="input" value={depth} onChange={(e) => setDepth(e.target.value as NonNullable<Revision["depth"]>)}>
+              {REVISION_DEPTHS.map((d) => <option key={d.k} value={d.k}>{d.l}</option>)}
+            </select>
+          </div>
+          <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+            <button type="button" className="btn btn-halo" disabled={busy || depth === "assess"} onClick={() => run(() => act("claim", { depth }), "Buat ulang mulai diproses, paket siap.")}>
+              <Go>Mulai proses</Go>
+            </button>
+            <button type="button" className="btn btn-danger btn-noico" disabled={busy} onClick={() => {
+              const reason = window.prompt("Alasan menolak buat ulang (wajib, tampil ke user). Kredit/jatah gratis dipulihkan.");
+              if (reason && reason.trim()) run(() => act("reject", { reason: reason.trim() }), "Buat ulang ditolak, kredit/jatah dipulihkan.");
+            }}>Tolak</button>
+          </div>
+          {depth === "assess" && <p className="muted">Pilih kedalaman dulu sebelum mulai proses.</p>}
+        </div>
+      )}
+      {revision.status === "diproses" && (
+        <div style={{ display: "grid", gap: 20, marginTop: 20 }}>
+          {ai && revision.depth !== "render" && (
+            <div>
+              <p className="muted">
+                AI buat ulang: riset {ai.research.status} · narator {ai.status} · percobaan riset {ai.researchAttempts}/{ai.maxAttempts}, narator {ai.attempts}/{ai.maxAttempts}
+                {order.voType === "tts" ? `, TTS ${ai.ttsAttempts}/${ai.maxAttempts} (${ai.ttsStatus})` : ""}
+              </p>
+              {ai.error && <p className="ai-note warn" role="status">{ai.error}</p>}
+              {ai.ttsError && <p className="ai-note warn" role="status">TTS: {ai.ttsError}</p>}
+              {ai.research.sources.length > 0 && (
+                <div className="ai-sources"><b>Sumber riset ({ai.research.sources.length})</b>
+                  <ol>{ai.research.sources.map((src) => <li key={src.url}><a className="link" href={src.url} target="_blank" rel="noopener noreferrer">{src.title}</a><span className="muted"> — {src.snippet}</span></li>)}</ol>
+                </div>
+              )}
+              <div className="field" style={{ marginTop: 14 }}>
+                <label htmlFor={`narr-${revision.id}`}>Narator buat ulang</label>
+                <textarea id={`narr-${revision.id}`} className="textarea" rows={6} value={draft} onChange={(e) => setDraft(e.target.value)} disabled={ai.status === "generating" || order.scriptSource === "own"} readOnly={order.scriptSource === "own"} />
+              </div>
+              <div className="ai-actions">
+                {revision.depth === "full" && order.scriptSource !== "own" && (
+                  <>
+                    <button type="button" className="btn btn-sm btn-noico" disabled={busy || aiBusy || ai.attempts >= ai.maxAttempts} onClick={() => run(() => act("ai/generate"), "Generate narator buat ulang dimulai.")}>Generate narator (sisa {ai.maxAttempts - ai.attempts})</button>
+                    <button type="button" className="btn btn-sm btn-ghost btn-noico" disabled={busy || aiBusy || ai.researchAttempts >= ai.maxAttempts} onClick={() => run(() => act("ai/research"), "Riset ulang dimulai.")}>Riset ulang (sisa {ai.maxAttempts - ai.researchAttempts})</button>
+                    <button type="button" className="btn btn-sm btn-ghost btn-noico" disabled={busy || aiBusy || !draft.trim() || draft.trim() === ai.narrator.trim()} onClick={() => run(() => act("ai/save", { narrator: draft }), "Narator buat ulang tersimpan.")}>Simpan narator</button>
+                  </>
+                )}
+                {order.voType === "tts" && revision.category === "suara" && (
+                  <label className="voice-admin"><span>Suara TTS</span>
+                    <select className="voice-select" value={revision.ttsVoice || order.ttsVoice || "Zephyr"} disabled={busy || aiBusy} onChange={(e) => run(() => act("ai/voice", { voice: e.target.value }), `Suara diganti ke ${e.target.value}.`)}>
+                      {TTS_VOICES.map((v) => <option key={v} value={v}>{v}</option>)}
+                    </select>
+                  </label>
+                )}
+                {order.voType === "tts" && (
+                  <button type="button" className="btn btn-sm btn-ink btn-noico" disabled={busy || aiBusy || !ai.narrator.trim() || ai.ttsAttempts >= ai.maxAttempts} onClick={() => run(() => act("ai/tts"), "TTS buat ulang dimulai.")}>Buat TTS (sisa {ai.maxAttempts - ai.ttsAttempts})</button>
+                )}
+              </div>
+              {order.voType === "tts" && ai.ttsStatus === "ready" && ai.ttsFile && (
+                <div style={{ marginTop: 14 }}>
+                  <audio controls preload="metadata" src={`/admin/vo-ai/${order.id}?revision=${revision.id}&v=${ai.updatedAt || 0}`} style={{ width: "100%" }} />
+                  {ai.ttsLink && <p className="muted" style={{ marginTop: 8, wordBreak: "break-all" }}>Link VO buat ulang: <a href={ai.ttsLink} target="_blank" rel="noreferrer" className="mono">{ai.ttsLink}</a></p>}
+                </div>
+              )}
+            </div>
+          )}
+          <div>
+            <h3 className="h3">Paket buat ulang Versi {revision.targetVersion}</h3>
+            <p className="muted">Salin ke arena.ai. Selesai otomatis begitu hasil terupload memakai token sekali pakai revisi ini{revision.tokenExpires ? ` (kedaluwarsa ${fmtTime(revision.tokenExpires)})` : ""}.</p>
+            <textarea className="pkg" readOnly value={pkg || "Memuat paket dari server…"} />
+            <button type="button" className="btn btn-sm" style={{ marginTop: 12 }} disabled={!pkg} onClick={() => { navigator.clipboard?.writeText(pkg); toast("Paket buat ulang tersalin."); }}><Go>Salin paket</Go></button>
+          </div>
+          <div>
+            <h3 className="h3">Atau tempel link hasil Versi {revision.targetVersion}</h3>
+            <div className="field" style={{ maxWidth: 640 }}>
+              <input className="input" value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://…" inputMode="url" />
+            </div>
+            <button type="button" className="btn btn-ink" style={{ marginTop: 14 }} disabled={busy || !link.trim()} onClick={() => run(() => act("fallback", { link: link.trim() }), `Link Versi ${revision.targetVersion} terpasang.`)}>Pasang link &amp; tandai selesai</button>
+          </div>
+          <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+            <button type="button" className="btn btn-danger btn-noico" disabled={busy} onClick={() => {
+              const reason = window.prompt("Alasan menolak buat ulang (wajib, tampil ke user). Kredit/jatah gratis dipulihkan.");
+              if (reason && reason.trim()) run(() => act("reject", { reason: reason.trim() }), "Buat ulang ditolak, kredit/jatah dipulihkan.");
+            }}>Tolak</button>
+            <button type="button" className="btn btn-danger btn-noico" disabled={busy} onClick={() => { if (window.confirm("Tandai buat ulang gagal? Kredit/jatah gratis dipulihkan otomatis.")) run(() => act("fail"), "Buat ulang gagal, kredit/jatah dipulihkan."); }}>Gagal</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function AdminOrder({ id }: { id: string }) {
   const { user, orders, refresh, claim, fail, fallbackLink, fetchPackage, aiGenerate, aiResearch, aiSave, aiTts, aiVoice } = useStore();
   const toast = useToast();
@@ -1372,6 +1521,27 @@ export function AdminOrder({ id }: { id: string }) {
               <Go>Pasang link &amp; tandai selesai</Go>
             </button>
           </div>
+        </div>
+      )}
+      {(o.revisions || []).length > 0 && (
+        <div style={{ marginTop: 40 }}>
+          <h2 className="h3">Buat ulang</h2>
+          {[...(o.revisions || [])].reverse().map((r) => (
+            <AdminRevisionCard key={r.id} order={o} revision={r} />
+          ))}
+        </div>
+      )}
+      {(o.results || []).length > 0 && (
+        <div className="panel" style={{ marginTop: 24 }}>
+          <h3 className="panel-h">Versi hasil · total {((o.resultsStorageBytes || 0) / 1024 / 1024).toFixed(1)} MB</h3>
+          <ul>
+            {(o.results || []).map((v) => (
+              <li key={v.version}>
+                Versi {v.version} · {fmtTime(v.doneAt)} · {v.hasFile ? <a className="link" href={`/orders/${o.id}/download?version=${v.version}`}>Unduh</a> : v.link && !v.expired ? <a className="link" href={v.link} target="_blank" rel="noopener noreferrer">Link hasil</a> : "file kedaluwarsa"}
+                {" "}· tersimpan sampai {fmtTime(v.expiresAt)}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
     </Page>
