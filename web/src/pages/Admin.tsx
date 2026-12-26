@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, navigate } from "../lib/router";
 import { STATUS_CLASS, STATUS_LABEL, TEMPLATE_LABEL, TTS_VOICES, fmtTime, useStore } from "../lib/store";
-import type { AdminUser, AiConfig, AiTestResult, AuditEntry, Order, Payment, PaymentSettings } from "../lib/store";
+import type { AdminUser, AiConfig, AiTestResult, AuditEntry, Order, Payment, PaymentSettings, TelegramStatus } from "../lib/store";
 import { useToast } from "../lib/toast";
 import { BackArrow, Counter, Go } from "../components/ui";
 import { Page } from "../components/Layout";
@@ -10,7 +10,7 @@ import NotFound from "./NotFound";
 export function AdminList() {
   const { user, orders: all, fetchAiConfig, testAi, serviceOn, adminSetService } = useStore();
   const [svcBusy, setSvcBusy] = useState(false);
-  const [tab, setTab] = useState<"order" | "pengguna" | "pembayaran">("order");
+  const [tab, setTab] = useState<"order" | "pengguna" | "pembayaran" | "notifikasi">("order");
   const [filter, setFilter] = useState<Order["status"] | null>(null);
   const [aiConfig, setAiConfig] = useState<AiConfig | null>(null);
   const [aiTest, setAiTest] = useState<AiTestResult | null>(null);
@@ -33,7 +33,7 @@ export function AdminList() {
       <div className="page-head">
         <div>
           <span className="eyebrow">Panel admin</span>
-          <h1>{tab === "order" ? <>Antrean <em>order.</em></> : tab === "pengguna" ? <>Kelola <em>pengguna.</em></> : <>Verifikasi <em>pembayaran.</em></>}</h1>
+          <h1>{tab === "order" ? <>Antrean <em>order.</em></> : tab === "pengguna" ? <>Kelola <em>pengguna.</em></> : tab === "pembayaran" ? <>Verifikasi <em>pembayaran.</em></> : <>Notifikasi <em>Telegram.</em></>}</h1>
         </div>
         <span className="admin-tag">Admin</span>
       </div>
@@ -75,6 +75,9 @@ export function AdminList() {
         </button>
         <button type="button" role="tab" aria-selected={tab === "pembayaran"} className={tab === "pembayaran" ? "on" : ""} onClick={() => setTab("pembayaran")}>
           Pembayaran
+        </button>
+        <button type="button" role="tab" aria-selected={tab === "notifikasi"} className={tab === "notifikasi" ? "on" : ""} onClick={() => setTab("notifikasi")}>
+          Notifikasi
         </button>
       </div>
       {tab === "order" && (
@@ -212,6 +215,7 @@ export function AdminList() {
       )}
       {tab === "pengguna" && <AdminUsers />}
       {tab === "pembayaran" && <AdminPayments />}
+      {tab === "notifikasi" && <AdminTelegram />}
     </Page>
   );
 }
@@ -224,6 +228,183 @@ const PAY_STATUS_LABEL: Record<Payment["status"], string> = {
   kedaluwarsa: "Kedaluwarsa",
 };
 const rupiahAdmin = (n: number) => "Rp" + n.toLocaleString("id-ID");
+
+function AdminTelegram() {
+  const { adminTelegram, adminSaveTelegram, adminTelegramTest, adminTelegramDetect } = useStore();
+  const toast = useToast();
+  const [status, setStatus] = useState<TelegramStatus | null>(null);
+  const [botToken, setBotToken] = useState("");
+  const [chatId, setChatId] = useState("");
+  const [busy, setBusy] = useState("");
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const load = async () => {
+    const r = await adminTelegram();
+    if (r.ok && r.telegram) setStatus(r.telegram);
+    else if (r.error) toast(r.error, "error");
+  };
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const save = async () => {
+    if (!botToken.trim() && !chatId.trim()) {
+      toast("Isi token bot dan/atau chat ID baru dulu. Kolom kosong berarti nilai lama dipertahankan.", "error");
+      return;
+    }
+    setBusy("save");
+    const r = await adminSaveTelegram({
+      ...(botToken.trim() ? { botToken: botToken.trim() } : {}),
+      ...(chatId.trim() ? { chatId: chatId.trim() } : {}),
+    });
+    setBusy("");
+    if (!r.ok) {
+      setNote({ ok: false, text: r.error || "Gagal menyimpan konfigurasi Telegram." });
+      return;
+    }
+    setBotToken("");
+    setChatId("");
+    if (r.telegram) setStatus(r.telegram);
+    setNote({ ok: true, text: "Konfigurasi tersimpan. Token dan chat ID hanya tampil tersamar di panel ini." });
+    load();
+  };
+
+  const detect = async () => {
+    setBusy("detect");
+    const r = await adminTelegramDetect();
+    setBusy("");
+    if (r.telegram) setStatus(r.telegram);
+    setNote(
+      r.ok
+        ? { ok: true, text: `Chat ID terdeteksi${r.detectedName ? ` dari ${r.detectedName}` : ""} dan langsung tersimpan. Lanjut tekan Tes kirim.` }
+        : { ok: false, text: r.error || "Deteksi chat ID gagal." },
+    );
+  };
+
+  const test = async () => {
+    setBusy("test");
+    const r = await adminTelegramTest();
+    setBusy("");
+    if (r.telegram) setStatus(r.telegram);
+    setNote(
+      r.ok
+        ? { ok: true, text: "Pesan tes terkirim. Cek chat Telegram tujuan." }
+        : { ok: false, text: r.error || "Tes kirim gagal." },
+    );
+  };
+
+  const clearAll = async () => {
+    if (!window.confirm("Hapus token bot dan chat ID? Notifikasi Telegram berhenti sampai diisi lagi. Order dan pembayaran tetap jalan seperti biasa.")) return;
+    setBusy("clear");
+    const r = await adminSaveTelegram({ botToken: null, chatId: null });
+    setBusy("");
+    if (!r.ok) {
+      setNote({ ok: false, text: r.error || "Gagal menghapus konfigurasi." });
+      return;
+    }
+    setBotToken("");
+    setChatId("");
+    if (r.telegram) setStatus(r.telegram);
+    setNote({ ok: true, text: "Konfigurasi Telegram dihapus. Notifikasi nonaktif." });
+  };
+
+  return (
+    <section className="panel">
+      <span className="eyebrow">Bot Telegram</span>
+      <p className="muted" style={{ margin: "6px 0 0" }}>
+        Order baru dan bukti pembayaran yang masuk dikirim ke chat Telegram tujuan. Bukti bayar hanya berupa
+        ringkasan tagihan, tanpa file bukti dan tanpa data rekening. Bila Telegram gagal atau belum diatur,
+        order dan pembayaran tetap jalan seperti biasa.
+      </p>
+      {status ? (
+        <dl className="ai-config-grid">
+          <div>
+            <dt>Status</dt>
+            <dd>
+              {status.configured
+                ? status.connected
+                  ? `Terhubung${status.botUsername ? ` · @${status.botUsername}` : ""}`
+                  : "Terkonfigurasi, koneksi bot belum terverifikasi"
+                : "Belum terkonfigurasi"}
+            </dd>
+          </div>
+          <div>
+            <dt>Token bot</dt>
+            <dd className="mono">{status.hasToken ? status.tokenMasked : "Belum diisi"}</dd>
+          </div>
+          <div>
+            <dt>Chat ID tujuan</dt>
+            <dd className="mono">{status.hasChatId ? status.chatIdMasked : "Belum diisi"}</dd>
+          </div>
+          <div>
+            <dt>Terakhir diubah</dt>
+            <dd>{status.updatedBy ? `${status.updatedBy}${status.updatedAt ? ` · ${fmtTime(status.updatedAt)}` : ""}` : "—"}</dd>
+          </div>
+        </dl>
+      ) : (
+        <p className="muted">Memuat status Telegram…</p>
+      )}
+      {status?.error && (
+        <p className="ai-note warn" role="status">
+          Koneksi bot bermasalah: {status.error}
+        </p>
+      )}
+      <div className="pay-settings">
+        <div className="field">
+          <label className="label" htmlFor="tg-token">Token bot dari @BotFather</label>
+          <input
+            id="tg-token"
+            className="input mono"
+            type="password"
+            value={botToken}
+            onChange={(e) => setBotToken(e.target.value)}
+            placeholder={status?.hasToken ? `Tersimpan ${status.tokenMasked} — isi hanya untuk mengganti` : "Tempel token bot di sini"}
+            autoComplete="off"
+          />
+        </div>
+        <div className="field">
+          <label className="label" htmlFor="tg-chat">Chat ID tujuan</label>
+          <input
+            id="tg-chat"
+            className="input mono"
+            value={chatId}
+            onChange={(e) => setChatId(e.target.value)}
+            placeholder={status?.hasChatId ? `Tersimpan ${status.chatIdMasked} — isi hanya untuk mengganti` : "Angka chat ID, atau pakai Deteksi di bawah"}
+            autoComplete="off"
+            inputMode="numeric"
+          />
+        </div>
+      </div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <button type="button" className="btn btn-ink btn-noico" disabled={!!busy} onClick={save}>
+          {busy === "save" ? "Menyimpan…" : "Simpan"}
+        </button>
+        <button type="button" className="btn btn-ghost btn-noico" disabled={!!busy || !status?.hasToken} onClick={detect}>
+          {busy === "detect" ? "Mendeteksi…" : "Deteksi chat ID dari Start"}
+        </button>
+        <button type="button" className="btn btn-ghost btn-noico" disabled={!!busy || !status?.configured} onClick={test}>
+          {busy === "test" ? "Mengirim tes…" : "Tes kirim"}
+        </button>
+        {(status?.hasToken || status?.hasChatId) && (
+          <button type="button" className="btn btn-ghost btn-noico" disabled={!!busy} onClick={clearAll}>
+            Hapus konfigurasi
+          </button>
+        )}
+      </div>
+      {note && (
+        <p className={note.ok ? "ai-note ok" : "ai-note warn"} role="status">
+          {note.text}
+        </p>
+      )}
+      <p className="muted" style={{ marginTop: 14, fontSize: 13 }}>
+        Urutan pasang: buat bot lewat @BotFather, tempel tokennya di sini lalu Simpan, buka bot itu di Telegram
+        dan tekan Start, kembali ke sini tekan Deteksi chat ID dari Start, terakhir Tes kirim. Token tidak pernah
+        ditampilkan utuh lagi sesudah tersimpan.
+      </p>
+    </section>
+  );
+}
 
 function AdminPayments() {
   const { adminPayments, adminSavePaymentSettings, adminApprovePayment, adminRejectPayment } = useStore();

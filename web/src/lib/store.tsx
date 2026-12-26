@@ -210,6 +210,20 @@ export interface PaymentSettings {
   updatedBy?: string;
   updatedAt?: number | null;
 }
+/* Status notifikasi Telegram — server hanya mengirim bentuk tersamar. */
+export interface TelegramStatus {
+  configured: boolean;
+  hasToken: boolean;
+  tokenMasked: string;
+  hasChatId: boolean;
+  chatIdMasked: string;
+  botUsername: string;
+  botName?: string;
+  connected?: boolean;
+  error?: string;
+  updatedBy?: string;
+  updatedAt?: number | null;
+}
 
 interface Store {
   ready: boolean;
@@ -246,6 +260,10 @@ interface Store {
   adminSavePaymentSettings: (v: PaymentSettings) => Promise<{ ok: boolean; settings?: PaymentSettings; paymentReady?: boolean; error?: string }>;
   adminApprovePayment: (id: string) => Promise<{ ok: boolean; payment?: Payment; error?: string }>;
   adminRejectPayment: (id: string, reason: string) => Promise<{ ok: boolean; payment?: Payment; error?: string }>;
+  adminTelegram: () => Promise<{ ok: boolean; telegram?: TelegramStatus; error?: string }>;
+  adminSaveTelegram: (v: { botToken?: string | null; chatId?: string | null }) => Promise<{ ok: boolean; telegram?: TelegramStatus; error?: string }>;
+  adminTelegramTest: () => Promise<{ ok: boolean; telegram?: TelegramStatus; error?: string }>;
+  adminTelegramDetect: () => Promise<{ ok: boolean; detectedName?: string; telegram?: TelegramStatus; error?: string }>;
   queuePosition: (o: Order) => number | null;
   activeCount: (username: string) => number;
 }
@@ -488,6 +506,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     },
     async adminRejectPayment(id, reason) {
       return api(`/api/admin/payments/${id}/reject`, jsonInit({ reason }));
+    },
+    async adminTelegram() {
+      return api("/api/admin/telegram");
+    },
+    async adminSaveTelegram(v) {
+      return api("/api/admin/telegram", jsonInit(v));
+    },
+    async adminTelegramTest() {
+      return api("/api/admin/telegram/test", { method: "POST" });
+    },
+    async adminTelegramDetect() {
+      return api("/api/admin/telegram/detect", { method: "POST" });
     },
     async aiVoice(id, voice) {
       const r = await api(`/api/admin/orders/${id}/ai/voice`, jsonInit({ voice }));

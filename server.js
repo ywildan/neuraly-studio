@@ -36,6 +36,14 @@ const TTS_SEPARATE = !!(process.env.TTS_BASE_URL || process.env.TTS_API_KEY);
 // Adapter search bawaan berbentuk Tavily: POST {SEARCH_BASE_URL}/search.
 const SEARCH_BASE_URL = (process.env.SEARCH_BASE_URL || 'https://api.tavily.com').replace(/\/+$/, '');
 const SEARCH_API_KEY = process.env.SEARCH_API_KEY || '';
+// Notifikasi bot Telegram (internal admin). Token + chat ID diisi dari panel
+// admin dan disimpan server-side di db.json, tidak pernah dikirim utuh ke
+// browser. TELEGRAM_API_BASE hanya untuk tes lokal dengan mock; produksi
+// memakai api.telegram.org.
+const TELEGRAM_API_BASE = (process.env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\/+$/, '');
+const TELEGRAM_MAX_ATTEMPTS = 3;
+const TELEGRAM_RETRY_BASE_MS = Math.max(0, parseInt(process.env.TELEGRAM_RETRY_BASE_MS || '1000', 10) || 0);
+const TELEGRAM_TIMEOUT_MS = Math.max(1000, parseInt(process.env.TELEGRAM_TIMEOUT_MS || '8000', 10) || 8000);
 const AI_MAX_ATTEMPTS = 3;
 const START_CREDITS = 5;
 const VIDEO_COST = 2;
@@ -56,6 +64,8 @@ function loadDb() {
   if (!Array.isArray(db.auditLog)) db.auditLog = [];
   if (!Array.isArray(db.deviceClaims)) db.deviceClaims = [];
   if (typeof db.serviceOn !== 'boolean') db.serviceOn = true;
+  if (!db.telegramSettings || typeof db.telegramSettings !== 'object') db.telegramSettings = {};
+  if (!db.telegramSent || typeof db.telegramSent !== 'object') db.telegramSent = {};
 }
 function saveDb() {
   const tmp = DB_FILE + '.tmp';
@@ -902,6 +912,152 @@ async function analyzeProof(pay, buf, filePath) {
   };
   return pay.analysis;
 }
+// ---------- Notifikasi bot Telegram (internal admin) ----------
+// Prinsip: kegagalan Telegram tidak pernah menggagalkan transaksi. Kirim
+// berjalan async lewat antrean sederhana sesudah data transaksi tersimpan,
+// retry terbatas, dan tiap event hanya terkirim sekali (kunci dedupe di
+// db.telegramSent). Konfigurasi kosong = no-op bersih tanpa panggilan keluar.
+function telegramSettings() {
+  const v = db.telegramSettings || {};
+  return {
+    botToken: String(v.botToken || ''),
+    chatId: String(v.chatId || ''),
+    botUsername: String(v.botUsername || ''),
+    updatedBy: v.updatedBy || '',
+    updatedAt: v.updatedAt || null,
+  };
+}
+function telegramConfigured() {
+  const v = telegramSettings();
+  return !!(v.botToken && v.chatId);
+}
+function maskTail(value, keep) {
+  const s = String(value || '');
+  if (!s) return '';
+  return '••••' + s.slice(-(keep || 4));
+}
+// Satu-satunya bentuk konfigurasi yang boleh keluar ke panel admin: tersamar.
+function telegramStatusView(extra) {
+  const v = telegramSettings();
+  return {
+    configured: !!(v.botToken && v.chatId),
+    hasToken: !!v.botToken,
+    tokenMasked: maskTail(v.botToken, 4),
+    hasChatId: !!v.chatId,
+    chatIdMasked: maskTail(v.chatId, 4),
+    botUsername: v.botUsername || '',
+    updatedBy: v.updatedBy,
+    updatedAt: v.updatedAt,
+    ...(extra || {}),
+  };
+}
+function sanitizeTelegramError(err, token) {
+  let msg = String((err && err.message) || err || 'Terjadi kesalahan.').replace(/\s+/g, ' ').trim();
+  if (token) msg = msg.split(token).join('[redacted]');
+  return msg.slice(0, 300) || 'Terjadi kesalahan.';
+}
+async function telegramApi(method, payload, tokenOverride) {
+  const token = tokenOverride || telegramSettings().botToken;
+  if (!token) throw new Error('Token bot Telegram belum diisi.');
+  let res;
+  try {
+    res = await fetchWithTimeout(`${TELEGRAM_API_BASE}/bot${token}/${method}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {}),
+    }, TELEGRAM_TIMEOUT_MS);
+  } catch (err) {
+    throw new Error(sanitizeTelegramError(err, token).replace('layanan AI/search', 'Telegram'));
+  }
+  let data = null;
+  try { data = await res.json(); } catch { /* respons bukan JSON */ }
+  if (!res.ok || !data || data.ok !== true) {
+    const desc = (data && data.description) || `HTTP ${res.status}`;
+    throw new Error(sanitizeTelegramError(`Telegram ${method} gagal: ${desc}`, token));
+  }
+  return data.result;
+}
+const telegramQueue = [];
+let telegramSending = false;
+const telegramInFlight = new Set();
+function queueTelegramNotification(key, text) {
+  try {
+    if (!telegramConfigured()) return; // kosong = no-op bersih
+    if (db.telegramSent[key] || telegramInFlight.has(key)) return; // anti-dobel
+    telegramInFlight.add(key);
+    telegramQueue.push({ key, text: String(text).slice(0, 4000) });
+    processTelegramQueue().catch(() => {});
+  } catch { /* notifikasi tidak boleh mengganggu transaksi */ }
+}
+async function processTelegramQueue() {
+  if (telegramSending) return;
+  telegramSending = true;
+  try {
+    while (telegramQueue.length) {
+      const job = telegramQueue.shift();
+      let lastError = '';
+      let sent = false;
+      for (let attempt = 1; attempt <= TELEGRAM_MAX_ATTEMPTS; attempt++) {
+        try {
+          const v = telegramSettings();
+          if (!v.botToken || !v.chatId) { lastError = 'Konfigurasi Telegram dikosongkan sebelum terkirim.'; break; }
+          await telegramApi('sendMessage', { chat_id: v.chatId, text: job.text, disable_web_page_preview: true });
+          sent = true;
+          break;
+        } catch (err) {
+          lastError = sanitizeTelegramError(err, telegramSettings().botToken);
+          if (attempt < TELEGRAM_MAX_ATTEMPTS && TELEGRAM_RETRY_BASE_MS > 0) {
+            await new Promise(r => setTimeout(r, TELEGRAM_RETRY_BASE_MS * attempt));
+          }
+        }
+      }
+      // Kunci dedupe dikonsumsi baik terkirim maupun gagal sesudah retry
+      // habis, supaya event yang sama tidak pernah terkirim dua kali.
+      db.telegramSent[job.key] = sent
+        ? { at: Date.now(), ok: true }
+        : { at: Date.now(), ok: false, error: lastError.slice(0, 200) };
+      const keys = Object.keys(db.telegramSent);
+      if (keys.length > 500) {
+        keys.sort((a, b) => (db.telegramSent[a].at || 0) - (db.telegramSent[b].at || 0));
+        for (const k of keys.slice(0, keys.length - 500)) delete db.telegramSent[k];
+      }
+      try { saveDb(); } catch { /* abaikan */ }
+      telegramInFlight.delete(job.key);
+    }
+  } finally {
+    telegramSending = false;
+  }
+}
+function telegramOrderText(order, user) {
+  const displayName = String((user && user.name) || order.username || '').slice(0, 60);
+  const topic = String(order.topic || '').replace(/\s+/g, ' ').trim();
+  const vo = order.voType === 'tts'
+    ? `TTS server (suara ${order.ttsVoice || 'Zephyr'}${order.scriptSource === 'own' ? ', naskah sendiri' : ''})`
+    : 'VO upload sendiri';
+  return [
+    `🆕 Order baru ${order.id}`,
+    `Waktu: ${fmtTime(order.createdAt)}`,
+    `Pengguna: ${displayName} (@${order.username})`,
+    `Topik: ${topic.slice(0, 160)}${topic.length > 160 ? '…' : ''}`,
+    `Template: ${TEMPLATE_LABEL[order.template] || order.template}`,
+    `Rasio: ${order.ratio}`,
+    `Voice-over: ${vo}`,
+    `Kredit terpotong: ${order.creditCharged}`,
+    'Status: Menunggu antrean',
+  ].join('\n');
+}
+function telegramProofText(pay) {
+  // Tanpa file bukti dan tanpa data rekening apa pun.
+  return [
+    `🧾 Bukti pembayaran masuk ${pay.id}`,
+    `Waktu: ${fmtTime(pay.proofUploadedAt || Date.now())}`,
+    `Pengguna: @${pay.username}`,
+    `Nominal tagihan: Rp${Number(pay.totalAmount || 0).toLocaleString('id-ID')}`,
+    `Kredit: ${pay.credits}${pay.promo ? ' (Promo Christmas)' : ''}`,
+    `Upload bukti ke-${pay.proofCount || 1}`,
+    'Status: Menunggu verifikasi di panel admin',
+  ].join('\n');
+}
 // Buat order dari fields+files terparse. Mengembalikan order atau melempar {status,message}.
 function createOrder(user, fields, files, ip) {
   if (db.serviceOn === false) throw Object.assign(new Error('Layanan sedang tutup sementara dan tidak menerima order baru. Order yang sudah berjalan tetap diproses.'), { status: 503 });
@@ -966,6 +1122,7 @@ function createOrder(user, fields, files, ip) {
   }
   db.orders.push(order);
   saveDb();
+  queueTelegramNotification(`order:${order.id}:baru`, telegramOrderText(order, user));
   return order;
 }
 function claimOrder(o) {
@@ -1398,8 +1555,10 @@ const server = http.createServer(async (req, res) => {
       pay.proofFile = fileName;
       pay.proofType = detected.type;
       pay.proofUploadedAt = Date.now();
+      pay.proofCount = (pay.proofCount || 0) + 1;
       await analyzeProof(pay, f.data, path.join(PAYMENT_DIR, fileName));
       saveDb();
+      queueTelegramNotification(`payment:${pay.id}:bukti:${pay.proofCount}`, telegramProofText(pay));
       return sendJson(res, 200, { ok: true, payment: publicPayment(pay) });
     }
     // ---- Pembayaran kredit admin ----
@@ -1425,6 +1584,111 @@ const server = http.createServer(async (req, res) => {
       auditLog('payment_settings', 'pembayaran', user.username, bankName ? `Rekening pembayaran diatur (${bankName}, pemilik ${accountName}).` : 'Checkout pembayaran dinonaktifkan (data rekening dikosongkan).');
       saveDb();
       return sendJson(res, 200, { ok: true, settings: paymentSettings(), paymentReady: paymentReady() });
+    }
+    // ---- Notifikasi bot Telegram admin ----
+    if (p === '/api/admin/telegram' && req.method === 'GET') {
+      if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
+      const v = telegramSettings();
+      if (!v.botToken) return sendJson(res, 200, { ok: true, telegram: telegramStatusView({ connected: false }) });
+      try {
+        const me = await telegramApi('getMe', {});
+        const botUsername = me && me.username ? String(me.username) : '';
+        if (botUsername && botUsername !== v.botUsername) {
+          db.telegramSettings = { ...db.telegramSettings, botUsername };
+          saveDb();
+        }
+        return sendJson(res, 200, { ok: true, telegram: telegramStatusView({ connected: true, botName: (me && me.first_name) || '' }) });
+      } catch (err) {
+        return sendJson(res, 200, { ok: true, telegram: telegramStatusView({ connected: false, error: sanitizeTelegramError(err, v.botToken) }) });
+      }
+    }
+    if (p === '/api/admin/telegram' && req.method === 'POST') {
+      if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
+      const body = await readJson(req);
+      const cur = telegramSettings();
+      // Field kosong/absen = pertahankan nilai lama (panel hanya menampilkan
+      // tersamar). Nilai null eksplisit = hapus field itu.
+      let botToken = cur.botToken;
+      let chatId = cur.chatId;
+      if (body.botToken === null) botToken = '';
+      else if (typeof body.botToken === 'string' && body.botToken.trim()) {
+        botToken = body.botToken.trim();
+        if (!/^\d{5,}:[A-Za-z0-9_-]{20,}$/.test(botToken)) return apiError(res, 400, 'Format token bot tidak valid. Salin token persis dari @BotFather, bentuknya angka:huruf-angka.');
+      }
+      if (body.chatId === null) chatId = '';
+      else if (typeof body.chatId === 'string' && body.chatId.trim()) {
+        chatId = body.chatId.trim();
+        if (!/^-?\d{1,20}$/.test(chatId)) return apiError(res, 400, 'Chat ID harus angka (boleh diawali tanda minus untuk grup). Pakai tombol Deteksi dari Start bila ragu.');
+      } else if (typeof body.chatId === 'number' && Number.isFinite(body.chatId)) {
+        chatId = String(Math.trunc(body.chatId));
+      }
+      const tokenChanged = botToken !== cur.botToken;
+      db.telegramSettings = {
+        botToken, chatId,
+        botUsername: tokenChanged ? '' : cur.botUsername,
+        updatedBy: user.username, updatedAt: Date.now(),
+      };
+      auditLog('telegram_settings', 'telegram', user.username,
+        `Notifikasi Telegram diatur: token ${botToken ? 'terisi (…' + botToken.slice(-4) + ')' : 'dikosongkan'}, chat ID ${chatId ? 'terisi (…' + chatId.slice(-4) + ')' : 'dikosongkan'}.`);
+      saveDb();
+      return sendJson(res, 200, { ok: true, telegram: telegramStatusView() });
+    }
+    if (p === '/api/admin/telegram/test' && req.method === 'POST') {
+      if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
+      if (!telegramConfigured()) return apiError(res, 409, 'Isi token bot dan chat ID dulu, lalu simpan, sebelum mengetes.');
+      const v = telegramSettings();
+      try {
+        const me = await telegramApi('getMe', {});
+        const botUsername = me && me.username ? String(me.username) : '';
+        if (botUsername && botUsername !== v.botUsername) {
+          db.telegramSettings = { ...db.telegramSettings, botUsername };
+          saveDb();
+        }
+        await telegramApi('sendMessage', {
+          chat_id: v.chatId,
+          text: `✅ Tes notifikasi Neuraly Studio\nBot @${botUsername || 'telegram'} terhubung. Order baru dan bukti pembayaran masuk akan dikirim ke chat ini.\nWaktu: ${fmtTime(Date.now())}`,
+          disable_web_page_preview: true,
+        });
+        auditLog('telegram_test', 'telegram', user.username, `Pesan tes Telegram terkirim ke chat …${v.chatId.slice(-4)}.`);
+        saveDb();
+        return sendJson(res, 200, { ok: true, telegram: telegramStatusView({ connected: true }) });
+      } catch (err) {
+        return sendJson(res, 200, { ok: false, error: sanitizeTelegramError(err, v.botToken), telegram: telegramStatusView({ connected: false }) });
+      }
+    }
+    if (p === '/api/admin/telegram/detect' && req.method === 'POST') {
+      if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
+      const v = telegramSettings();
+      if (!v.botToken) return apiError(res, 409, 'Isi dan simpan token bot dulu, lalu tekan Start di bot, baru deteksi chat ID.');
+      try {
+        const updates = await telegramApi('getUpdates', { limit: 20, timeout: 0 });
+        const list = Array.isArray(updates) ? updates : [];
+        let found = null;
+        // Utamakan update /start terbaru; bila tidak ada, chat terbaru apa pun.
+        for (let i = list.length - 1; i >= 0 && !found; i--) {
+          const msg = list[i] && (list[i].message || list[i].edited_message || list[i].channel_post);
+          if (msg && msg.chat && msg.chat.id != null && String(msg.text || '').trim().startsWith('/start')) found = msg;
+        }
+        for (let i = list.length - 1; i >= 0 && !found; i--) {
+          const msg = list[i] && (list[i].message || list[i].edited_message || list[i].channel_post || list[i].my_chat_member);
+          if (msg && msg.chat && msg.chat.id != null) found = msg;
+        }
+        if (!found) {
+          return sendJson(res, 200, {
+            ok: false,
+            error: 'Belum ada update masuk ke bot. Buka bot Telegram-nya, tekan Start (atau kirim /start), lalu tekan Deteksi lagi. Update lama yang sudah kedaluwarsa tidak terbaca.',
+            telegram: telegramStatusView(),
+          });
+        }
+        const chatId = String(found.chat.id);
+        const chatName = String(found.chat.title || [found.chat.first_name, found.chat.last_name].filter(Boolean).join(' ') || found.chat.username || '').slice(0, 80);
+        db.telegramSettings = { ...db.telegramSettings, chatId, updatedBy: user.username, updatedAt: Date.now() };
+        auditLog('telegram_detect', 'telegram', user.username, `Chat ID Telegram terdeteksi dari update Start dan disimpan (…${chatId.slice(-4)}${chatName ? ', ' + chatName : ''}).`);
+        saveDb();
+        return sendJson(res, 200, { ok: true, detectedName: chatName, telegram: telegramStatusView() });
+      } catch (err) {
+        return sendJson(res, 200, { ok: false, error: sanitizeTelegramError(err, v.botToken), telegram: telegramStatusView() });
+      }
     }
     const adminProofM = /^\/api\/admin\/payments\/(PAY-\d+)\/proof$/.exec(p);
     if (adminProofM && req.method === 'GET') {
