@@ -11,6 +11,7 @@ import { AdminList, AdminOrder } from "./pages/Admin";
 import NotFound from "./pages/NotFound";
 import Terms from "./pages/Terms";
 import BuyCredit from "./pages/BuyCredit";
+import Campaign from "./pages/Campaign";
 
 function Routes() {
   const path = useRoute();
@@ -21,6 +22,7 @@ function Routes() {
   if (path === "/register") return <Auth />;
   if (path === "/syarat" || path === "/terms") return <Terms />;
   if (path === "/beli-kredit") return <BuyCredit />;
+  if (path === "/campaign") return <Campaign />;
   if (path === "/dashboard") return <Dashboard />;
   if (path === "/order/new") return <OrderNew />;
   if ((m = /^\/order\/(NS-\d+)$/.exec(path))) return <OrderDetail id={m[1]} />;

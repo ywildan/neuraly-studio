@@ -28,6 +28,18 @@ export default function Dashboard() {
 
   return (
     <Page>
+      <section className="campaign-banner" aria-label="Campaign kredit gratis">
+        <div className="campaign-banner-text">
+          <span className="eyebrow">Campaign kredit gratis</span>
+          <p>
+            <b>Posting hasil videomu, dapat 20 kredit gratis.</b> Upload video Neuraly Studio ke media sosial, beri
+            ulasan jujur, lalu kirim link postingannya.
+          </p>
+        </div>
+        <Link className="btn btn-ink campaign-banner-cta" to="/campaign">
+          <Go>Baca selengkapnya</Go>
+        </Link>
+      </section>
       <div className="page-head">
         <div>
           <span className="eyebrow">Dashboard</span>

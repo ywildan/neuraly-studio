@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, navigate } from "../lib/router";
 import { STATUS_CLASS, STATUS_LABEL, TEMPLATE_LABEL, TTS_VOICES, fmtTime, useStore } from "../lib/store";
-import type { AdminUser, AiConfig, AiTestResult, AuditEntry, Order, Payment, PaymentSettings, TelegramStatus } from "../lib/store";
+import type { AdminUser, AiConfig, AiTestResult, AuditEntry, CampaignSubmission, Order, Payment, PaymentSettings, TelegramStatus } from "../lib/store";
 import { useToast } from "../lib/toast";
 import { BackArrow, Counter, Go } from "../components/ui";
 import { Page } from "../components/Layout";
@@ -10,7 +10,7 @@ import NotFound from "./NotFound";
 export function AdminList() {
   const { user, orders: all, fetchAiConfig, testAi, serviceOn, adminSetService } = useStore();
   const [svcBusy, setSvcBusy] = useState(false);
-  const [tab, setTab] = useState<"order" | "pengguna" | "pembayaran" | "notifikasi">("order");
+  const [tab, setTab] = useState<"order" | "pengguna" | "pembayaran" | "campaign" | "notifikasi">("order");
   const [filter, setFilter] = useState<Order["status"] | null>(null);
   const [aiConfig, setAiConfig] = useState<AiConfig | null>(null);
   const [aiTest, setAiTest] = useState<AiTestResult | null>(null);
@@ -33,7 +33,7 @@ export function AdminList() {
       <div className="page-head">
         <div>
           <span className="eyebrow">Panel admin</span>
-          <h1>{tab === "order" ? <>Antrean <em>order.</em></> : tab === "pengguna" ? <>Kelola <em>pengguna.</em></> : tab === "pembayaran" ? <>Verifikasi <em>pembayaran.</em></> : <>Notifikasi <em>Telegram.</em></>}</h1>
+          <h1>{tab === "order" ? <>Antrean <em>order.</em></> : tab === "pengguna" ? <>Kelola <em>pengguna.</em></> : tab === "pembayaran" ? <>Verifikasi <em>pembayaran.</em></> : tab === "campaign" ? <>Submission <em>campaign.</em></> : <>Notifikasi <em>Telegram.</em></>}</h1>
         </div>
         <span className="admin-tag">Admin</span>
       </div>
@@ -75,6 +75,9 @@ export function AdminList() {
         </button>
         <button type="button" role="tab" aria-selected={tab === "pembayaran"} className={tab === "pembayaran" ? "on" : ""} onClick={() => setTab("pembayaran")}>
           Pembayaran
+        </button>
+        <button type="button" role="tab" aria-selected={tab === "campaign"} className={tab === "campaign" ? "on" : ""} onClick={() => setTab("campaign")}>
+          Campaign
         </button>
         <button type="button" role="tab" aria-selected={tab === "notifikasi"} className={tab === "notifikasi" ? "on" : ""} onClick={() => setTab("notifikasi")}>
           Notifikasi
@@ -215,6 +218,7 @@ export function AdminList() {
       )}
       {tab === "pengguna" && <AdminUsers />}
       {tab === "pembayaran" && <AdminPayments />}
+      {tab === "campaign" && <AdminCampaign />}
       {tab === "notifikasi" && <AdminTelegram />}
     </Page>
   );
@@ -658,6 +662,226 @@ function AdminPayments() {
         )}
       </section>
     </>
+  );
+}
+
+const CAMPAIGN_STATUS_LABEL: Record<CampaignSubmission["status"], string> = {
+  menunggu: "Menunggu",
+  disetujui: "Disetujui",
+  ditolak: "Ditolak",
+};
+
+function AdminCampaign() {
+  const { adminCampaign, adminApproveCampaign, adminRejectCampaign, adminBonusCampaign } = useStore();
+  const toast = useToast();
+  const [reward, setReward] = useState(20);
+  const [submissions, setSubmissions] = useState<CampaignSubmission[]>([]);
+  const [filter, setFilter] = useState<CampaignSubmission["status"] | "">("");
+  const [busy, setBusy] = useState(false);
+  const [rejectId, setRejectId] = useState("");
+  const [rejectReason, setRejectReason] = useState("");
+  const [bonusId, setBonusId] = useState("");
+  const [bonusAmount, setBonusAmount] = useState("");
+  const [bonusReason, setBonusReason] = useState("");
+  // Kunci idempoten dibuat sekali saat form bonus dibuka; klik dobel memakai
+  // kunci yang sama sehingga server tidak menggandakan bonus yang sama.
+  const bonusKeyRef = useRef("");
+
+  const load = async (status = filter) => {
+    const r = await adminCampaign(status || undefined);
+    if (r.ok) {
+      if (r.reward) setReward(r.reward);
+      setSubmissions(r.submissions || []);
+    } else if (r.error) toast(r.error, "error");
+  };
+  useEffect(() => {
+    load();
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible") load();
+    }, 10000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filter]);
+
+  const approve = async (sub: CampaignSubmission) => {
+    if (!window.confirm(`Setujui ${sub.id}? ${reward} kredit langsung masuk ke ${sub.username}. Pastikan postingannya publik, videonya hasil Neuraly Studio, dan ulasannya menyebut Neuraly Studio.`)) return;
+    setBusy(true);
+    const r = await adminApproveCampaign(sub.id);
+    setBusy(false);
+    if (!r.ok) {
+      toast(r.error || "Gagal menyetujui.", "error");
+      return;
+    }
+    toast(r.already ? `${sub.id} sudah disetujui sebelumnya, kredit tidak ditambah lagi.` : `${sub.id} disetujui, +${reward} kredit. Saldo ${sub.username} sekarang ${r.submission?.userCredits ?? "-"}.`);
+    load();
+  };
+
+  const reject = async (sub: CampaignSubmission) => {
+    if (!rejectReason.trim()) {
+      toast("Alasan penolakan wajib diisi.", "error");
+      return;
+    }
+    setBusy(true);
+    const r = await adminRejectCampaign(sub.id, rejectReason.trim());
+    setBusy(false);
+    if (!r.ok) {
+      toast(r.error || "Gagal menolak.", "error");
+      return;
+    }
+    setRejectId("");
+    setRejectReason("");
+    toast(`${sub.id} ditolak, 0 kredit.`);
+    load();
+  };
+
+  const openBonus = (sub: CampaignSubmission) => {
+    setBonusId(sub.id);
+    setBonusAmount("");
+    setBonusReason("");
+    bonusKeyRef.current =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `bonus-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+  };
+
+  const giveBonus = async (sub: CampaignSubmission) => {
+    const amount = Number(bonusAmount);
+    if (!Number.isInteger(amount) || amount < 1 || amount > 10000) {
+      toast("Jumlah bonus harus bilangan bulat 1 sampai 10000.", "error");
+      return;
+    }
+    if (!bonusReason.trim()) {
+      toast("Alasan bonus wajib diisi.", "error");
+      return;
+    }
+    if (!window.confirm(`Beri bonus +${amount} kredit ke ${sub.username} untuk ${sub.id}? Alasan: ${bonusReason.trim()}`)) return;
+    setBusy(true);
+    const r = await adminBonusCampaign(sub.id, amount, bonusReason.trim(), bonusKeyRef.current);
+    setBusy(false);
+    if (!r.ok) {
+      toast(r.error || "Gagal memberi bonus.", "error");
+      return;
+    }
+    setBonusId("");
+    toast(r.already ? "Bonus ini sudah tercatat, kredit tidak ditambah lagi." : `Bonus +${amount} kredit masuk. Saldo ${sub.username} sekarang ${r.submission?.userCredits ?? "-"}.`);
+    load();
+  };
+
+  return (
+    <section className="panel">
+      <span className="eyebrow">Campaign kredit gratis</span>
+      <p className="muted" style={{ margin: "6px 0 0" }}>
+        Submission link postingan terbaru paling atas. Setujui memberi +{reward} kredit tepat sekali; tolak wajib alasan
+        dan 0 kredit. Bonus tambahan hanya untuk submission Disetujui, wajib jumlah dan alasan, tercatat di audit.
+      </p>
+      <div className="admin-tabs" style={{ marginTop: 14, maxWidth: 520 }} role="tablist" aria-label="Filter campaign">
+        {(
+          [
+            ["", "Semua"],
+            ["menunggu", "Menunggu"],
+            ["disetujui", "Disetujui"],
+            ["ditolak", "Ditolak"],
+          ] as [CampaignSubmission["status"] | "", string][]
+        ).map(([k, label]) => (
+          <button key={k || "semua"} type="button" role="tab" aria-selected={filter === k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {submissions.length === 0 ? (
+        <p className="muted" style={{ marginTop: 18 }}>Belum ada submission pada filter ini.</p>
+      ) : (
+        <div className="pay-history" style={{ marginTop: 8 }}>
+          {submissions.map((sub) => (
+            <article className="pay-row" key={sub.id}>
+              <div>
+                <b>
+                  {sub.id} · {sub.username} · {sub.platformLabel}
+                </b>
+                <span className="campaign-link">
+                  <a href={sub.url} target="_blank" rel="noopener noreferrer">
+                    {sub.url}
+                  </a>
+                </span>
+                <span>
+                  {fmtTime(sub.createdAt)}
+                  {sub.status === "disetujui" && ` · +${sub.rewardCredits} kredit${sub.bonusCredits ? ` · bonus ${sub.bonusCredits} kredit` : ""}`}
+                  {sub.status === "ditolak" && sub.rejectReason ? ` · ditolak: ${sub.rejectReason}` : ""}
+                  {sub.reviewedBy ? ` · ditinjau ${sub.reviewedBy}` : ""}
+                  {sub.userCredits !== null && sub.userCredits !== undefined ? ` · saldo user ${sub.userCredits} kredit` : ""}
+                </span>
+                {sub.bonuses.map((b, i) => (
+                  <span key={i}>
+                    Bonus +{b.amount} kredit · {fmtTime(b.at)}
+                    {b.by ? ` · oleh ${b.by}` : ""} · {b.reason}
+                  </span>
+                ))}
+                {rejectId === sub.id && (
+                  <span style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+                    <input
+                      className="input"
+                      style={{ flex: 1, minWidth: 220 }}
+                      value={rejectReason}
+                      onChange={(e) => setRejectReason(e.target.value)}
+                      placeholder="Alasan penolakan, tampil ke pengguna"
+                    />
+                    <button type="button" className="btn btn-sm btn-ink btn-noico" disabled={busy} onClick={() => reject(sub)}>
+                      Tolak submission
+                    </button>
+                    <button type="button" className="btn btn-sm btn-ghost btn-noico" disabled={busy} onClick={() => setRejectId("")}>
+                      Batal
+                    </button>
+                  </span>
+                )}
+                {bonusId === sub.id && (
+                  <span style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+                    <input
+                      className="input"
+                      style={{ width: 130 }}
+                      value={bonusAmount}
+                      onChange={(e) => setBonusAmount(e.target.value)}
+                      placeholder="Jumlah"
+                      inputMode="numeric"
+                    />
+                    <input
+                      className="input"
+                      style={{ flex: 1, minWidth: 220 }}
+                      value={bonusReason}
+                      onChange={(e) => setBonusReason(e.target.value)}
+                      placeholder="Alasan bonus, tampil ke pengguna dan audit"
+                    />
+                    <button type="button" className="btn btn-sm btn-ink btn-noico" disabled={busy} onClick={() => giveBonus(sub)}>
+                      Beri bonus
+                    </button>
+                    <button type="button" className="btn btn-sm btn-ghost btn-noico" disabled={busy} onClick={() => setBonusId("")}>
+                      Batal
+                    </button>
+                  </span>
+                )}
+              </div>
+              <span className={`badge ${sub.status === "disetujui" ? "done" : sub.status === "ditolak" ? "failed" : "queue"}`}>
+                {CAMPAIGN_STATUS_LABEL[sub.status]}
+              </span>
+              {sub.status === "menunggu" && (
+                <>
+                  <button type="button" className="btn btn-sm btn-ink btn-noico" disabled={busy} onClick={() => approve(sub)}>
+                    Setujui +{reward}
+                  </button>
+                  <button type="button" className="btn btn-sm btn-ghost btn-noico" disabled={busy} onClick={() => { setRejectId(sub.id); setRejectReason(""); }}>
+                    Tolak
+                  </button>
+                </>
+              )}
+              {sub.status === "disetujui" && (
+                <button type="button" className="btn btn-sm btn-ghost btn-noico" disabled={busy} onClick={() => openBonus(sub)}>
+                  Bonus
+                </button>
+              )}
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
 

@@ -66,6 +66,10 @@ function loadDb() {
   if (typeof db.serviceOn !== 'boolean') db.serviceOn = true;
   if (!db.telegramSettings || typeof db.telegramSettings !== 'object') db.telegramSettings = {};
   if (!db.telegramSent || typeof db.telegramSent !== 'object') db.telegramSent = {};
+  // Campaign kredit gratis: submission link postingan media sosial.
+  // Migrasi aman: db lama tanpa field ini dianggap belum ada submission.
+  if (!Array.isArray(db.campaignSubmissions)) db.campaignSubmissions = [];
+  if (!Number.isInteger(db.campaignSeq)) db.campaignSeq = 1000;
 }
 function saveDb() {
   const tmp = DB_FILE + '.tmp';
@@ -860,6 +864,65 @@ function publicPayment(pay, admin) {
     ...(admin ? { analysis: pay.analysis || null } : {}),
   };
 }
+// ---------- Campaign kredit gratis ----------
+// User mengupload publik hasil video Neuraly Studio ke media sosial dengan
+// ulasan jujur, lalu mengirim link postingannya. Submission yang disetujui
+// memberi CAMPAIGN_REWARD kredit tepat sekali; bonus tambahan hanya sesudah
+// disetujui, tiap bonus catatan terpisah beralasan + kunci idempoten per aksi
+// supaya klik dobel tidak menggandakan. Link yang sama (sesudah normalisasi)
+// tidak bisa disubmit ulang oleh siapa pun, status apa pun.
+const CAMPAIGN_REWARD = 20;
+const CAMPAIGN_MAX_PENDING = 3;
+const CAMPAIGN_PLATFORMS = {
+  tiktok: 'TikTok', instagram: 'Instagram', youtube: 'YouTube',
+  facebook: 'Facebook', x: 'X', lainnya: 'Lainnya',
+};
+const CAMPAIGN_TRACKING_PARAMS = new Set([
+  'fbclid', 'gclid', 'dclid', 'msclkid', 'igshid', 'igsh', 'si', 'feature',
+  'ref', 'ref_src', 'spm', 'share_id', '_t', '_r', 'mc_cid', 'mc_eid',
+]);
+// Normalisasi URL untuk kunci anti-dobel: trim, hanya http/https, skema
+// disamakan ke https, host lowercase tanpa awalan www. dan tanpa port
+// default, fragment dibuang, trailing slash path dibuang, parameter
+// tracking umum (utm_* dan daftar di atas) dibuang, sisa parameter diurutkan.
+// Mengembalikan { url, key } atau null bila tidak valid.
+function normalizeCampaignUrl(raw) {
+  const text = String(raw || '').trim();
+  if (!text || text.length > 500) return null;
+  let u;
+  try { u = new URL(text); } catch { return null; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+  if (u.username || u.password) return null;
+  const host = u.hostname.toLowerCase().replace(/^www\./, '');
+  if (!host.includes('.') || host === 'localhost' || /^\d+\.\d+\.\d+\.\d+$/.test(host)) return null;
+  const port = u.port && u.port !== '80' && u.port !== '443' ? ':' + u.port : '';
+  const pathname = u.pathname.replace(/\/+$/, '') || '/';
+  const params = [...u.searchParams.entries()]
+    .filter(([k]) => !k.toLowerCase().startsWith('utm_') && !CAMPAIGN_TRACKING_PARAMS.has(k.toLowerCase()))
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
+  const query = params.length ? '?' + new URLSearchParams(params).toString() : '';
+  const key = `https://${host}${port}${pathname === '/' ? '' : pathname}${query}`;
+  return { url: text, key };
+}
+function campaignBonusTotal(sub) {
+  return (Array.isArray(sub.bonuses) ? sub.bonuses : []).reduce((sum, b) => sum + (Number(b.amount) || 0), 0);
+}
+function publicCampaign(sub, admin) {
+  const owner = admin ? findUser(sub.username) : null;
+  return {
+    id: sub.id, username: sub.username, platform: sub.platform,
+    platformLabel: CAMPAIGN_PLATFORMS[sub.platform] || sub.platform,
+    url: sub.url, status: sub.status, createdAt: sub.createdAt,
+    reviewedBy: sub.reviewedBy || '', reviewedAt: sub.reviewedAt || null,
+    rejectReason: sub.rejectReason || '',
+    rewardCredits: sub.rewardCredits || 0,
+    bonusCredits: campaignBonusTotal(sub),
+    bonuses: (Array.isArray(sub.bonuses) ? sub.bonuses : []).map(b => ({
+      amount: b.amount, reason: b.reason, at: b.at, ...(admin ? { by: b.by } : {}),
+    })),
+    ...(admin ? { userCredits: owner ? owner.credits : null } : {}),
+  };
+}
 function detectProofType(buf) {
   if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { ext: '.jpg', type: 'image/jpeg' };
   if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return { ext: '.png', type: 'image/png' };
@@ -1107,6 +1170,16 @@ function telegramProofText(pay) {
     `Kredit: ${pay.credits}${pay.promo ? ' (Promo Christmas)' : ''}`,
     `Upload bukti ke-${pay.proofCount || 1}`,
     'Status: Menunggu verifikasi di panel admin',
+  ].join('\n');
+}
+function telegramCampaignText(sub) {
+  return [
+    `🎁 Submission campaign baru ${sub.id}`,
+    `Waktu: ${fmtTime(sub.createdAt)}`,
+    `Pengguna: @${sub.username}`,
+    `Platform: ${CAMPAIGN_PLATFORMS[sub.platform] || sub.platform}`,
+    `Link: ${sub.url}`,
+    'Status: Menunggu',
   ].join('\n');
 }
 // Buat order dari fields+files terparse. Mengembalikan order atau melempar {status,message}.
@@ -1594,6 +1667,53 @@ const server = http.createServer(async (req, res) => {
       saveDb();
       return sendJson(res, 200, { ok: true, payment: publicPayment(pay) });
     }
+    // ---- Campaign kredit gratis (pengguna) ----
+    if (p === '/api/campaign/me' && req.method === 'GET') {
+      if (!user) return apiError(res, 401, 'Silakan masuk dulu.');
+      const mine = (db.campaignSubmissions || [])
+        .filter(x => x.username === user.username)
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .slice(0, 50);
+      return sendJson(res, 200, {
+        ok: true, reward: CAMPAIGN_REWARD, maxPending: CAMPAIGN_MAX_PENDING,
+        pendingCount: mine.filter(x => x.status === 'menunggu').length,
+        submissions: mine.map(x => publicCampaign(x)),
+      });
+    }
+    if (p === '/api/campaign/submissions' && req.method === 'POST') {
+      if (!user) return apiError(res, 401, 'Silakan masuk dulu.');
+      if (user.banned) return apiError(res, 403, 'Akun ini diblokir dan tidak bisa mengikuti campaign.');
+      const body = await readJson(req);
+      const platform = String(body.platform || '').trim().toLowerCase();
+      if (!CAMPAIGN_PLATFORMS[platform]) return apiError(res, 400, 'Pilih platform postingan yang tersedia.');
+      const normalized = normalizeCampaignUrl(body.url);
+      if (!normalized) return apiError(res, 400, 'Link postingan harus URL publik yang valid dan diawali http:// atau https://');
+      if (!Array.isArray(db.campaignSubmissions)) db.campaignSubmissions = [];
+      // Pemeriksaan dobel + batas menunggu + penyisipan berjalan sinkron
+      // dalam satu proses Node (tanpa await di antaranya), tanpa celah race.
+      if (db.campaignSubmissions.some(x => x.urlKey === normalized.key)) {
+        return apiError(res, 409, 'Link postingan ini sudah pernah dikirim dan tidak bisa dikirim ulang. Kirim link postingan lain yang belum pernah dipakai.');
+      }
+      const pendingMine = db.campaignSubmissions.filter(x => x.username === user.username && x.status === 'menunggu').length;
+      if (pendingMine >= CAMPAIGN_MAX_PENDING) {
+        return apiError(res, 429, `Kamu masih punya ${CAMPAIGN_MAX_PENDING} kiriman menunggu. Tunggu hasilnya dulu sebelum mengirim link berikutnya.`);
+      }
+      if (!user.isAdmin && !rateLimit('campaign-user:' + user.username, 5, 60 * 60 * 1000)) return apiError(res, 429, 'Terlalu banyak kiriman campaign dalam sejam. Coba lagi nanti.');
+      const ip = clientIp(req);
+      if (!user.isAdmin && ip && !rateLimit('campaign-ip:' + ip, 10, 60 * 60 * 1000)) return apiError(res, 429, 'Terlalu banyak kiriman campaign dari jaringan ini. Coba lagi nanti.');
+      db.campaignSeq = (db.campaignSeq || 1000) + 1;
+      const sub = {
+        id: 'CMP-' + db.campaignSeq, username: user.username, platform,
+        url: normalized.url, urlKey: normalized.key,
+        status: 'menunggu', createdAt: Date.now(),
+        reviewedBy: '', reviewedAt: null, rejectReason: '',
+        rewardCredits: 0, creditedAt: null, bonuses: [],
+      };
+      db.campaignSubmissions.push(sub);
+      saveDb();
+      queueTelegramNotification(`campaign:${sub.id}:baru`, telegramCampaignText(sub));
+      return sendJson(res, 200, { ok: true, submission: publicCampaign(sub) });
+    }
     const proofUpM = /^\/api\/payments\/(PAY-\d+)\/proof$/.exec(p);
     if (proofUpM && req.method === 'POST') {
       if (!user) return apiError(res, 401, 'Silakan masuk dulu.');
@@ -1793,6 +1913,67 @@ const server = http.createServer(async (req, res) => {
       saveDb();
       return sendJson(res, 200, { ok: true, payment: publicPayment(pay, true) });
     }
+    // ---- Campaign kredit gratis (admin) ----
+    if (p === '/api/admin/campaign' && req.method === 'GET') {
+      if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
+      const status = url.searchParams.get('status') || '';
+      let list = [...(db.campaignSubmissions || [])].sort((a, b) => b.createdAt - a.createdAt);
+      if (['menunggu', 'disetujui', 'ditolak'].includes(status)) list = list.filter(x => x.status === status);
+      return sendJson(res, 200, { ok: true, reward: CAMPAIGN_REWARD, submissions: list.slice(0, 200).map(x => publicCampaign(x, true)) });
+    }
+    const adminCampaignM = /^\/api\/admin\/campaign\/(CMP-\d+)\/(approve|reject|bonus)$/.exec(p);
+    if (adminCampaignM && req.method === 'POST') {
+      if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
+      const sub = (db.campaignSubmissions || []).find(x => x.id === adminCampaignM[1]);
+      if (!sub) return apiError(res, 404, 'Submission campaign tidak ditemukan.');
+      const target = findUser(sub.username);
+      if (!target) return apiError(res, 404, 'Pengguna submission tidak ditemukan.');
+      if (adminCampaignM[2] === 'approve') {
+        if (sub.status === 'disetujui') return sendJson(res, 200, { ok: true, submission: publicCampaign(sub, true), already: true });
+        if (sub.status !== 'menunggu') return apiError(res, 409, 'Submission ini sudah ditolak, tidak bisa disetujui.');
+        target.credits += CAMPAIGN_REWARD;
+        sub.status = 'disetujui';
+        sub.rewardCredits = CAMPAIGN_REWARD;
+        sub.creditedAt = Date.now();
+        sub.reviewedBy = user.username;
+        sub.reviewedAt = Date.now();
+        auditLog('campaign_approve', sub.username, user.username, `${sub.id} disetujui: +${CAMPAIGN_REWARD} kredit campaign, saldo ${target.credits}. Platform ${CAMPAIGN_PLATFORMS[sub.platform] || sub.platform}, link ${sub.url}`);
+        saveDb();
+        return sendJson(res, 200, { ok: true, submission: publicCampaign(sub, true) });
+      }
+      const body = await readJson(req);
+      if (adminCampaignM[2] === 'reject') {
+        const reason = String(body.reason || '').trim().slice(0, 300);
+        if (sub.status === 'ditolak') return sendJson(res, 200, { ok: true, submission: publicCampaign(sub, true), already: true });
+        if (sub.status !== 'menunggu') return apiError(res, 409, 'Submission ini sudah disetujui, tidak bisa ditolak.');
+        if (!reason) return apiError(res, 400, 'Alasan penolakan wajib diisi.');
+        sub.status = 'ditolak';
+        sub.rejectReason = reason;
+        sub.reviewedBy = user.username;
+        sub.reviewedAt = Date.now();
+        auditLog('campaign_reject', sub.username, user.username, `${sub.id} ditolak, 0 kredit. Alasan: ${reason}`);
+        saveDb();
+        return sendJson(res, 200, { ok: true, submission: publicCampaign(sub, true) });
+      }
+      // Bonus tambahan: hanya sesudah disetujui, jumlah + alasan wajib, dan
+      // kunci idempoten per aksi bonus mencegah klik dobel menggandakan.
+      if (sub.status !== 'disetujui') return apiError(res, 409, 'Bonus hanya bisa diberikan sesudah submission disetujui.');
+      const amount = Number(body.amount);
+      const reason = String(body.reason || '').trim().slice(0, 300);
+      const bonusKey = String(body.bonusKey || '').trim();
+      if (!Number.isInteger(amount) || amount < 1 || amount > 10000) return apiError(res, 400, 'Jumlah bonus harus bilangan bulat 1 sampai 10000.');
+      if (!reason) return apiError(res, 400, 'Alasan bonus wajib diisi.');
+      if (!/^[A-Za-z0-9_-]{8,80}$/.test(bonusKey)) return apiError(res, 400, 'Kunci aksi bonus tidak valid, muat ulang panel lalu coba lagi.');
+      if (!Array.isArray(sub.bonuses)) sub.bonuses = [];
+      if (sub.bonuses.some(b => b.key === bonusKey)) {
+        return sendJson(res, 200, { ok: true, submission: publicCampaign(sub, true), already: true });
+      }
+      target.credits += amount;
+      sub.bonuses.push({ key: bonusKey, amount, reason, by: user.username, at: Date.now() });
+      auditLog('campaign_bonus', sub.username, user.username, `${sub.id} bonus +${amount} kredit, saldo ${target.credits}. Alasan: ${reason}`);
+      saveDb();
+      return sendJson(res, 200, { ok: true, submission: publicCampaign(sub, true) });
+    }
     const apiAdminM = /^\/api\/admin\/orders\/(NS-\d+)\/(claim|fail|fallback|package|ai\/generate|ai\/research|ai\/save|ai\/tts|ai\/voice)$/.exec(p);
     if (apiAdminM) {
       if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
@@ -1873,7 +2054,7 @@ const server = http.createServer(async (req, res) => {
     }
     // Rute SPA memakai hash; URL bersih (mis. /login, redirect OAuth ke /dashboard)
     // diarahkan ke bentuk hash-nya, query dipertahankan sebelum hash.
-    if (req.method === 'GET' && (/^\/(login|register|dashboard|order\/new|admin|syarat|terms|beli-kredit)$/.test(p) || /^\/(order|admin\/order)\/NS-\d+$/.test(p))) {
+    if (req.method === 'GET' && (/^\/(login|register|dashboard|order\/new|admin|syarat|terms|beli-kredit|campaign)$/.test(p) || /^\/(order|admin\/order)\/NS-\d+$/.test(p))) {
       res.writeHead(302, { Location: '/' + url.search + '#' + p });
       return res.end();
     }

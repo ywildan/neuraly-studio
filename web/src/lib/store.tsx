@@ -196,6 +196,37 @@ export interface Payment {
     textChars: number;
   } | null;
 }
+export type CampaignStatus = "menunggu" | "disetujui" | "ditolak";
+export interface CampaignBonus {
+  amount: number;
+  reason: string;
+  at: number;
+  by?: string;
+}
+export interface CampaignSubmission {
+  id: string;
+  username: string;
+  platform: string;
+  platformLabel: string;
+  url: string;
+  status: CampaignStatus;
+  createdAt: number;
+  reviewedBy?: string;
+  reviewedAt?: number | null;
+  rejectReason?: string;
+  rewardCredits: number;
+  bonusCredits: number;
+  bonuses: CampaignBonus[];
+  userCredits?: number | null;
+}
+export const CAMPAIGN_PLATFORMS: { k: string; l: string }[] = [
+  { k: "tiktok", l: "TikTok" },
+  { k: "instagram", l: "Instagram" },
+  { k: "youtube", l: "YouTube" },
+  { k: "facebook", l: "Facebook" },
+  { k: "x", l: "X" },
+  { k: "lainnya", l: "Lainnya" },
+];
 export interface PromoChristmas {
   id: string;
   active: boolean;
@@ -283,6 +314,12 @@ interface Store {
   adminSaveTelegram: (v: { botToken?: string | null; chatId?: string | null }) => Promise<{ ok: boolean; telegram?: TelegramStatus; error?: string }>;
   adminTelegramTest: () => Promise<{ ok: boolean; telegram?: TelegramStatus; error?: string }>;
   adminTelegramDetect: () => Promise<{ ok: boolean; detectedName?: string; telegram?: TelegramStatus; error?: string }>;
+  myCampaign: () => Promise<{ ok: boolean; reward?: number; maxPending?: number; pendingCount?: number; submissions?: CampaignSubmission[]; error?: string }>;
+  submitCampaign: (platform: string, url: string) => Promise<{ ok: boolean; submission?: CampaignSubmission; error?: string }>;
+  adminCampaign: (status?: string) => Promise<{ ok: boolean; reward?: number; submissions?: CampaignSubmission[]; error?: string }>;
+  adminApproveCampaign: (id: string) => Promise<{ ok: boolean; submission?: CampaignSubmission; already?: boolean; error?: string }>;
+  adminRejectCampaign: (id: string, reason: string) => Promise<{ ok: boolean; submission?: CampaignSubmission; already?: boolean; error?: string }>;
+  adminBonusCampaign: (id: string, amount: number, reason: string, bonusKey: string) => Promise<{ ok: boolean; submission?: CampaignSubmission; already?: boolean; error?: string }>;
   queuePosition: (o: Order) => number | null;
   activeCount: (username: string) => number;
 }
@@ -549,6 +586,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     },
     async adminTelegramDetect() {
       return api("/api/admin/telegram/detect", { method: "POST" });
+    },
+    async myCampaign() {
+      return api("/api/campaign/me");
+    },
+    async submitCampaign(platform, url) {
+      return api("/api/campaign/submissions", jsonInit({ platform, url }));
+    },
+    async adminCampaign(status) {
+      return api(`/api/admin/campaign${status ? `?status=${encodeURIComponent(status)}` : ""}`);
+    },
+    async adminApproveCampaign(id) {
+      const r = await api(`/api/admin/campaign/${id}/approve`, { method: "POST" });
+      if (r.ok) await refresh();
+      return r;
+    },
+    async adminRejectCampaign(id, reason) {
+      return api(`/api/admin/campaign/${id}/reject`, jsonInit({ reason }));
+    },
+    async adminBonusCampaign(id, amount, reason, bonusKey) {
+      const r = await api(`/api/admin/campaign/${id}/bonus`, jsonInit({ amount, reason, bonusKey }));
+      if (r.ok) await refresh();
+      return r;
     },
     async aiVoice(id, voice) {
       const r = await api(`/api/admin/orders/${id}/ai/voice`, jsonInit({ voice }));
