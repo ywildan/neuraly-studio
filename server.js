@@ -521,24 +521,60 @@ async function fetchWithTimeout(url, options, timeoutMs) {
     clearTimeout(timer);
   }
 }
-async function readErrorSnippet(res) {
+function cleanErrorText(raw) {
+  let t = String(raw || '');
+  t = t.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ');
+  t = t.replace(/<[^>]+>/g, ' ');
+  t = t.replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>').replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'");
+  return t.replace(/\s+/g, ' ').trim();
+}
+function isModelNotFoundText(t) {
+  return /model[^.]{0,60}(not found|does not exist|unknown|invalid|not available|unavailable)/i.test(t)
+    || /(unknown|invalid) model/i.test(t) || /model_not_found|model-not-found/i.test(t)
+    || /no such model/i.test(t);
+}
+// Error provider diringkas: HTML mentah tidak pernah tampil ke panel/user.
+async function readProviderError(res, providerLabel) {
+  const where = providerLabel ? ` di ${providerLabel}` : '';
   try {
     const text = await res.text();
-    let msg = text;
+    const ct = String(res.headers.get('content-type') || '');
+    let msg = '';
+    let isJson = false;
     try {
       const j = JSON.parse(text);
-      msg = (j.error && (j.error.message || j.error)) || j.message || text;
+      isJson = true;
+      const e = j.error;
+      msg = (e && (e.message || (typeof e === 'string' ? e : ''))) || j.message || '';
+      if (e && e.code) msg = `${msg} (${e.code})`.trim();
     } catch {}
-    return sanitizeAiError(`HTTP ${res.status}: ${String(msg).slice(0, 200)}`);
+    const nonJson = !isJson;
+    if (!msg) msg = cleanErrorText(text);
+    const modelNotFound = isModelNotFoundText(msg) || isModelNotFoundText(text.slice(0, 500));
+    let head;
+    if (res.status === 404) head = `HTTP 404 \u2014 endpoint/model tidak ditemukan${where}`;
+    else if (res.status === 401 || res.status === 403) head = `HTTP ${res.status} \u2014 API key ditolak/tidak berizin${where}`;
+    else if (res.status === 400 && modelNotFound) head = `HTTP 400 \u2014 model tidak ditemukan${where}`;
+    else head = `HTTP ${res.status}${where}`;
+    let detail = cleanErrorText(msg).slice(0, 160);
+    if (/^(not found|404 not found|page not found)$/i.test(detail)) detail = '';
+    if (nonJson && ct.includes('text/html') && !detail) detail = 'respons HTML (bukan API JSON), periksa base URL provider';
+    return { message: sanitizeAiError(detail ? `${head}: ${detail}` : head), nonJson, modelNotFound };
   } catch {
-    return `HTTP ${res.status}`;
+    return { message: `HTTP ${res.status}${where}`, nonJson: false, modelNotFound: false };
   }
+}
+async function readErrorSnippet(res) {
+  return (await readProviderError(res)).message;
 }
 
 // ---------- Provider teks AI: utama + 2 fallback env ----------
 // Urutan utama -> fallback 1 -> fallback 2 dalam job yang sama saat
-// HTTP 429, 5xx, timeout/error jaringan, atau respons kosong/tidak valid.
-// Error lain (mis. 400) berhenti, tidak pindah provider. Slot fallback
+// HTTP 429, 5xx, 404 endpoint/model, 401/403 key, 400 model tidak
+// ditemukan, respons HTML/non-JSON, timeout/error jaringan, atau respons
+// kosong/tidak valid. HTTP 400 validasi permintaan kita berhenti, tidak
+// pindah provider. Slot fallback
 // terkonfigurasi bila base URL + API key terisi; model kosong memakai
 // AI_TEXT_MODEL. Slot kosong/separuh terisi dilewati. Provider kena 429
 // masuk cooldown (Retry-After bila ada, dijepit 1-60 menit, default
@@ -553,7 +589,10 @@ function normalizeAiBaseUrl(raw) {
   if (u.username || u.password) return { ok: false, error: 'Base URL tidak boleh memuat kredensial.' };
   if (AI_METADATA_HOSTS.has(u.hostname.toLowerCase())) return { ok: false, error: 'Base URL host metadata internal ditolak.' };
   let pathName = u.pathname.replace(/\/+$/, '');
-  pathName = pathName.replace(/\/chat\/completions$/i, '').replace(/(\/v1)+$/i, '/v1');
+  pathName = pathName.replace(/\/chat\/completions$/i, '').replace(/\/models$/i, '')
+    .replace(/(\/v1)+$/i, '/v1');
+  if (!pathName) pathName = '/v1';
+  else if (/\/api$/i.test(pathName)) pathName += '/v1';
   return { ok: true, value: u.origin + pathName };
 }
 function aiProviders() {
@@ -599,8 +638,10 @@ function aiProvidersStatusView() {
   });
 }
 class TextAiError extends Error {
-  constructor(message, status, retryAfterMs) {
+  constructor(message, status, retryAfterMs, meta) {
     super(message); this.httpStatus = status || null; this.retryAfterMs = retryAfterMs || null;
+    this.nonJson = !!(meta && meta.nonJson);
+    this.modelNotFound = !!(meta && meta.modelNotFound);
   }
 }
 function parseRetryAfterMs(res) {
@@ -611,30 +652,71 @@ function parseRetryAfterMs(res) {
   const at = Date.parse(v);
   return Number.isFinite(at) ? Math.max(0, at - Date.now()) : null;
 }
-async function callTextProvider(provider, system, user, timeoutMs) {
-  let res;
+// Sebagian provider menaruh API OpenAI-compatible di /api/v1, bukan /v1
+// (mis. openagentic.id). Bila base .../v1 membalas 404, coba sekali
+// varian .../api/v1 di host yang sama sebelum menyerah ke provider berikut.
+function providerBaseVariants(baseUrl) {
+  const variants = [baseUrl];
   try {
-    res = await fetchWithTimeout(`${provider.baseUrl}/chat/completions`, {
+    const u = new URL(baseUrl);
+    if (/\/v1$/i.test(u.pathname) && !/\/api\/v1$/i.test(u.pathname)) {
+      variants.push(u.origin + u.pathname.replace(/\/v1$/i, '/api/v1'));
+    }
+  } catch {}
+  return variants;
+}
+async function postChatCompletions(provider, payload, timeoutMs) {
+  const variants = providerBaseVariants(provider.baseUrl);
+  let last = null;
+  for (let i = 0; i < variants.length; i++) {
+    const res = await fetchWithTimeout(`${variants[i]}/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${provider.apiKey}` },
-      body: JSON.stringify({
-        model: provider.model, temperature: 0.7,
-        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-      }),
+      body: JSON.stringify(payload),
+    }, timeoutMs || 60000);
+    last = { res, baseUrlUsed: variants[i] };
+    if (res.status !== 404 || i === variants.length - 1) return last;
+    try { await res.text(); } catch {}
+  }
+  return last;
+}
+async function callTextProvider(provider, system, user, timeoutMs) {
+  let out;
+  try {
+    out = await postChatCompletions(provider, {
+      model: provider.model, temperature: 0.7,
+      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
     }, timeoutMs || 60000);
   } catch (err) {
     throw new TextAiError(sanitizeAiError(err), null);
   }
-  if (!res.ok) throw new TextAiError(await readErrorSnippet(res), res.status, parseRetryAfterMs(res));
-  const data = await res.json().catch(() => null);
-  const content = data && data.choices && data.choices[0] && data.choices[0].message
+  const res = out.res;
+  if (!res.ok) {
+    const info = await readProviderError(res, provider.label);
+    throw new TextAiError(info.message, res.status, parseRetryAfterMs(res), info);
+  }
+  const raw = await res.text().catch(() => '');
+  let data = null;
+  try { data = JSON.parse(raw); } catch {}
+  if (!data) {
+    throw new TextAiError(
+      `Respons ${provider.label} bukan JSON (HTTP ${res.status}), periksa base URL provider.`,
+      res.status, null, { nonJson: true });
+  }
+  const content = data.choices && data.choices[0] && data.choices[0].message
     ? String(data.choices[0].message.content || '').trim() : '';
   if (!content) throw new TextAiError('Respons model kosong/tidak valid.', null);
-  return content;
+  return { content, baseUrlUsed: out.baseUrlUsed };
 }
 function textAiFallbackable(err) {
-  const st = err && err.httpStatus;
-  return st == null || st === 429 || st >= 500;
+  if (!err) return false;
+  if (err.nonJson || err.modelNotFound) return true;
+  const st = err.httpStatus;
+  if (st == null) return true;
+  // 404 endpoint/model dan 401/403 key adalah masalah konfigurasi provider
+  // itu, bukan permintaan kita: pindah provider, tanpa cooldown panjang
+  // agar perbaikan env langsung terasa pada job berikut.
+  return st === 429 || st >= 500 || st === 404 || st === 401 || st === 403;
 }
 function recordProviderResult(provider, ok, err) {
   const st = aiProviderState(provider.id);
@@ -664,7 +746,8 @@ async function callTextAi(system, user) {
     const cooldown = aiCooldownUntil(provider.id);
     if (cooldown) { skipped.push(`${provider.label} cooldown sampai ${fmtTime(cooldown)}`); continue; }
     try {
-      const content = await callTextProvider(provider, system, user);
+      const got = await callTextProvider(provider, system, user);
+      const content = got.content;
       recordProviderResult(provider, true, null);
       attempts.push({ id: provider.id, label: provider.label, status: 200 });
       const notes = [];
@@ -672,6 +755,9 @@ async function callTextAi(system, user) {
         notes.push(a.status === 429 ? `${a.label} kena batas (HTTP 429)` : a.status ? `${a.label} gagal (HTTP ${a.status})` : `${a.label} gagal/timeout`);
       }
       if (skipped.length) notes.push(skipped.join(', '));
+      if (got.baseUrlUsed && got.baseUrlUsed !== provider.baseUrl) {
+        notes.push(`${provider.label} memakai base ${got.baseUrlUsed} (perbarui ${provider.envBase} di env)`);
+      }
       return {
         content, provider: provider.id, providerLabel: provider.label, model: provider.model,
         note: notes.length ? `${notes.join('; ')}, memakai ${provider.label}.` : '', attempts,
@@ -685,7 +771,7 @@ async function callTextAi(system, user) {
       }
     }
   }
-  const parts = attempts.map(a => `${a.label}: ${a.error}`);
+  const parts = attempts.map(a => a.error || `${a.label} gagal`);
   if (skipped.length) parts.push(`Dilewati: ${skipped.join(', ')}`);
   const err = new Error(`Semua provider AI gagal. ${parts.join(' | ')}`);
   err.providerAttempts = attempts;
@@ -2106,23 +2192,28 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: false, error: `Provider ${provider.label} belum terkonfigurasi. Kurang: ${provider.missing.join(', ')} di env server, lalu restart service.`, providers: aiProvidersStatusView() });
       }
       try {
-        const r = await fetchWithTimeout(`${provider.baseUrl}/chat/completions`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${provider.apiKey}` },
-          body: JSON.stringify({ model: provider.model, max_tokens: 1, messages: [{ role: 'user', content: 'ping' }] }),
-        }, 20000);
+        const out = await postChatCompletions(provider,
+          { model: provider.model, max_tokens: 1, messages: [{ role: 'user', content: 'ping' }] }, 30000);
+        const r = out.res;
         if (!r.ok) {
-          const err = new TextAiError(await readErrorSnippet(r), r.status, parseRetryAfterMs(r));
+          const info = await readProviderError(r, provider.label);
+          const err = new TextAiError(info.message, r.status, parseRetryAfterMs(r), info);
           recordProviderResult(provider, false, err);
           auditLog('ai_provider_test', provider.id, user.username, `Tes provider ${provider.label} gagal HTTP ${r.status}.`);
           saveDb();
           return sendJson(res, 200, { ok: false, httpStatus: r.status, error: `Tes ${provider.label} gagal: ${sanitizeAiError(err)}`, providers: aiProvidersStatusView() });
         }
-        await r.json().catch(() => null);
+        await r.text().catch(() => '');
         recordProviderResult(provider, true, null);
         auditLog('ai_provider_test', provider.id, user.username, `Tes provider ${provider.label} ok (model ${provider.model}).`);
         saveDb();
-        return sendJson(res, 200, { ok: true, httpStatus: r.status, providers: aiProvidersStatusView() });
+        return sendJson(res, 200, {
+          ok: true, httpStatus: r.status, baseUrlUsed: out.baseUrlUsed,
+          ...(out.baseUrlUsed !== provider.baseUrl
+            ? { note: `Base ${provider.baseUrl} membalas 404, yang jalan ${out.baseUrlUsed}. Perbarui ${provider.envBase}=${out.baseUrlUsed} di env server.` }
+            : {}),
+          providers: aiProvidersStatusView(),
+        });
       } catch (err) {
         recordProviderResult(provider, false, err);
         auditLog('ai_provider_test', provider.id, user.username, `Tes provider ${provider.label} gagal: ${sanitizeAiError(err).slice(0, 120)}`);
