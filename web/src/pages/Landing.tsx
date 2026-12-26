@@ -49,7 +49,7 @@ function schedState(minutes: number) {
 }
 
 function ServiceSchedulePopup() {
-  const { ready, user } = useStore();
+  const { ready, user, orderOpen } = useStore();
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const shownRef = useRef(false);
@@ -59,8 +59,13 @@ function ServiceSchedulePopup() {
   // Tampil sesudah 3 detik, hanya pengunjung belum login, sekali per hari
   // WIB per browser. Penanda localStorage ditulis saat pop-up tampil, jadi
   // refresh/navigasi di hari yang sama tidak memunculkannya lagi.
+  // Anti-tumpuk: saat order sedang tutup, pop-up order tutup (sekali per
+  // sesi, jeda 1 detik) yang tampil karena sudah memuat info sesi
+  // berikutnya; pop-up jadwal harian ini ditahan TANPA menulis penanda
+  // hariannya, jadi kunjungan berikutnya di hari yang sama saat layanan
+  // sudah buka tetap bisa melihatnya sekali.
   useEffect(() => {
-    if (!ready || user || shownRef.current) return;
+    if (!ready || user || !orderOpen || shownRef.current) return;
     let seenToday = false;
     try {
       seenToday = window.localStorage.getItem(SCHED_STORAGE_KEY) === wibNowParts(new Date()).dateKey;

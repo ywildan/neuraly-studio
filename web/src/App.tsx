@@ -2,6 +2,7 @@ import { useRoute } from "./lib/router";
 import { StoreProvider } from "./lib/store";
 import { ToastProvider } from "./lib/toast";
 import { Footer, Header } from "./components/Layout";
+import ServiceClosedPopup from "./components/ServiceClosedPopup";
 import Landing from "./pages/Landing";
 import Auth from "./pages/Auth";
 import Dashboard from "./pages/Dashboard";
@@ -41,6 +42,7 @@ export default function App() {
         <main>
           <Routes />
         </main>
+        {(path === "/" || path === "/dashboard" || path === "/order/new") && <ServiceClosedPopup key={path} path={path} />}
         {!bare && <Footer />}
       </ToastProvider>
     </StoreProvider>
