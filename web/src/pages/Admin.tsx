@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, navigate } from "../lib/router";
 import { REVISION_DEPTHS, STATUS_CLASS, STATUS_LABEL, TEMPLATE_LABEL, TTS_VOICES, fmtTime, useStore } from "../lib/store";
-import type { AdminUser, AiConfig, AiTestResult, AuditEntry, CampaignSubmission, Order, Payment, PaymentSettings, Revision, TelegramStatus } from "../lib/store";
+import type { AdminUser, AiConfig, AiProviderStatus, AiTestResult, AuditEntry, CampaignSubmission, Order, Payment, PaymentSettings, Revision, TelegramStatus } from "../lib/store";
 import { useToast } from "../lib/toast";
 import { BackArrow, Counter, Go } from "../components/ui";
 import { Page } from "../components/Layout";
@@ -10,7 +10,7 @@ import NotFound from "./NotFound";
 export function AdminList() {
   const { user, orders: all, fetchAiConfig, testAi, serviceOn, adminSetService, resultsStorageBytes } = useStore();
   const [svcBusy, setSvcBusy] = useState(false);
-  const [tab, setTab] = useState<"order" | "pengguna" | "pembayaran" | "campaign" | "notifikasi">("order");
+  const [tab, setTab] = useState<"order" | "pengguna" | "pembayaran" | "campaign" | "notifikasi" | "ai-cadangan">("order");
   const [filter, setFilter] = useState<Order["status"] | null>(null);
   const [aiConfig, setAiConfig] = useState<AiConfig | null>(null);
   const [aiTest, setAiTest] = useState<AiTestResult | null>(null);
@@ -40,7 +40,7 @@ export function AdminList() {
       <div className="page-head">
         <div>
           <span className="eyebrow">Panel admin</span>
-          <h1>{tab === "order" ? <>Antrean <em>order.</em></> : tab === "pengguna" ? <>Kelola <em>pengguna.</em></> : tab === "pembayaran" ? <>Verifikasi <em>pembayaran.</em></> : tab === "campaign" ? <>Submission <em>campaign.</em></> : <>Notifikasi <em>Telegram.</em></>}</h1>
+          <h1>{tab === "order" ? <>Antrean <em>order.</em></> : tab === "pengguna" ? <>Kelola <em>pengguna.</em></> : tab === "pembayaran" ? <>Verifikasi <em>pembayaran.</em></> : tab === "campaign" ? <>Submission <em>campaign.</em></> : tab === "notifikasi" ? <>Notifikasi <em>Telegram.</em></> : <>AI <em>cadangan.</em></>}</h1>
         </div>
         <span className="admin-tag">Admin</span>
       </div>
@@ -88,6 +88,9 @@ export function AdminList() {
         </button>
         <button type="button" role="tab" aria-selected={tab === "notifikasi"} className={tab === "notifikasi" ? "on" : ""} onClick={() => setTab("notifikasi")}>
           Notifikasi
+        </button>
+        <button type="button" role="tab" aria-selected={tab === "ai-cadangan"} className={tab === "ai-cadangan" ? "on" : ""} onClick={() => setTab("ai-cadangan")}>
+          AI Cadangan
         </button>
       </div>
       {tab === "order" && (
@@ -159,6 +162,7 @@ export function AdminList() {
             <div><dt>API key TTS</dt><dd>{aiConfig.tts.hasKey ? (aiConfig.tts.separate ? "Terisi (TTS_API_KEY)" : "Ikut API key teks") : "Belum diisi (TTS_API_KEY)"}</dd></div>
             <div><dt>Model TTS · suara</dt><dd>{aiConfig.ttsModel ? `${aiConfig.ttsModel} · ${aiConfig.voice || "suara belum diisi"}` : "Belum diisi (AI_TTS_MODEL / AI_TTS_VOICE)"}</dd></div>
             <div><dt>Riset search</dt><dd>{aiConfig.search.configured ? `Terkonfigurasi · ${aiConfig.search.baseUrl}` : `Belum terkonfigurasi (SEARCH_API_KEY) · ${aiConfig.search.baseUrl}`}</dd></div>
+            <div><dt>AI cadangan</dt><dd>{aiConfig.providers ? aiConfig.providers.filter((x) => x.id !== "utama").map((x) => `${x.label}: ${x.configured ? "siap" : "belum"}`).join(" · ") : "—"}</dd></div>
           </dl>
         ) : (
           <p className="muted">Memuat konfigurasi AI…</p>
@@ -234,6 +238,7 @@ export function AdminList() {
       {tab === "pembayaran" && <AdminPayments />}
       {tab === "campaign" && <AdminCampaign />}
       {tab === "notifikasi" && <AdminTelegram />}
+      {tab === "ai-cadangan" && <AdminAiFallback />}
     </Page>
   );
 }
@@ -419,6 +424,105 @@ function AdminTelegram() {
         Urutan pasang: buat bot lewat @BotFather, tempel tokennya di sini lalu Simpan, buka bot itu di Telegram
         dan tekan Start, kembali ke sini tekan Deteksi chat ID dari Start, terakhir Tes kirim. Token tidak pernah
         ditampilkan utuh lagi sesudah tersimpan.
+      </p>
+    </section>
+  );
+}
+
+function AdminAiFallback() {
+  const { adminAiProviders, adminTestAiProvider } = useStore();
+  const toast = useToast();
+  const [providers, setProviders] = useState<AiProviderStatus[] | null>(null);
+  const [busy, setBusy] = useState("");
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const load = async () => {
+    const r = await adminAiProviders();
+    if (r.ok && r.providers) setProviders(r.providers);
+    else if (r.error) toast(r.error, "error");
+  };
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const test = async (p: AiProviderStatus) => {
+    setBusy(p.id);
+    const r = await adminTestAiProvider(p.id);
+    setBusy("");
+    if (r.providers) setProviders(r.providers);
+    setNote(
+      r.ok
+        ? { ok: true, text: `Tes ${p.label} ok${r.httpStatus ? ` (HTTP ${r.httpStatus})` : ""}. Model merespons.` }
+        : { ok: false, text: r.error || `Tes ${p.label} gagal.` },
+    );
+  };
+
+  return (
+    <section className="panel">
+      <span className="eyebrow">Provider AI narator</span>
+      <p className="muted" style={{ margin: "6px 0 0" }}>
+        Urutan generate narator: Utama, lalu Cadangan 1, lalu Cadangan 2 dalam job yang sama bila provider
+        sebelumnya kena batas (HTTP 429), error 5xx, timeout, atau respons kosong. Kegagalan provider tidak
+        menghabiskan jatah generate. Provider kena 429 masuk cooldown dan dilewati sementara. API key hanya
+        di env server, tidak tampil di panel ini dan jangan dikirim lewat chat.
+      </p>
+      {providers ? (
+        <div style={{ display: "grid", gap: 16, marginTop: 16 }}>
+          {providers.map((p) => (
+            <div key={p.id} className="panel" style={{ margin: 0 }}>
+              <div className="ai-config-head">
+                <div>
+                  <span className="eyebrow">{p.label}</span>
+                  <p className="muted" style={{ margin: "6px 0 0" }}>
+                    {p.configured
+                      ? "Terkonfigurasi"
+                      : p.partial
+                        ? `Belum lengkap — kurang ${p.missing.join(", ")}`
+                        : `Belum terkonfigurasi — isi ${p.envBase} + ${p.envKey} di env server`}
+                    {p.cooldownUntil ? ` · cooldown sampai ${fmtTime(p.cooldownUntil)}` : ""}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost btn-noico"
+                  disabled={!!busy || !p.configured}
+                  onClick={() => test(p)}
+                >
+                  {busy === p.id ? "Mengetes…" : `Tes ${p.label}`}
+                </button>
+              </div>
+              <dl className="ai-config-grid">
+                <div><dt>Base URL</dt><dd className="mono">{p.baseUrl || "—"}</dd></div>
+                <div><dt>Model</dt><dd className="mono">{p.model ? `${p.model}${p.modelFromMain ? " (ikut model utama)" : ""}` : "—"}</dd></div>
+                <div>
+                  <dt>Terakhir berhasil</dt>
+                  <dd>{p.lastOkAt ? fmtTime(p.lastOkAt) : "Belum pernah"}</dd>
+                </div>
+                <div>
+                  <dt>Terakhir gagal</dt>
+                  <dd>{p.lastFailAt ? `${fmtTime(p.lastFailAt)}${p.lastStatus ? ` · HTTP ${p.lastStatus}` : ""}` : "Belum pernah"}</dd>
+                </div>
+              </dl>
+              {p.lastError && (
+                <p className="ai-note warn" role="status">Error terakhir: {p.lastError}</p>
+              )}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="muted">Memuat status provider AI…</p>
+      )}
+      {note && (
+        <p className={note.ok ? "ai-note ok" : "ai-note warn"} role="status">
+          {note.text}
+        </p>
+      )}
+      <p className="muted" style={{ marginTop: 14, fontSize: 13 }}>
+        Cara mengisi cadangan: tambahkan di env server AI_FALLBACK_1_BASE_URL, AI_FALLBACK_1_API_KEY, dan
+        AI_FALLBACK_1_MODEL (model boleh kosong, ikut AI_TEXT_MODEL), begitu juga AI_FALLBACK_2_* untuk slot
+        kedua, lalu restart service. Slot kosong dilewati. Sesudah restart, kembali ke tab ini dan tekan Tes
+        pada provider yang baru diisi.
       </p>
     </section>
   );
@@ -1143,6 +1247,7 @@ function AdminRevisionCard({ order, revision }: { order: Order; revision: Revisi
                 {order.voType === "tts" ? `, TTS ${ai.ttsAttempts}/${ai.maxAttempts} (${ai.ttsStatus})` : ""}
               </p>
               {ai.error && <p className="ai-note warn" role="status">{ai.error}</p>}
+              {ai.provider && <p className="ai-note ok" role="status">Narator oleh provider {ai.provider === "fallback1" ? "Cadangan 1" : ai.provider === "fallback2" ? "Cadangan 2" : "Utama"}{ai.providerModel ? ` · ${ai.providerModel}` : ""}.{ai.providerNote ? ` ${ai.providerNote}` : ""}</p>}
               {ai.ttsError && <p className="ai-note warn" role="status">TTS: {ai.ttsError}</p>}
               {ai.research.sources.length > 0 && (
                 <div className="ai-sources"><b>Sumber riset ({ai.research.sources.length})</b>
@@ -1376,6 +1481,12 @@ export function AdminOrder({ id }: { id: string }) {
                 </p>
               )}
               {ai.error && <p className="ai-note warn" role="status">{ai.error}</p>}
+              {ai.provider && (
+                <p className="ai-note ok" role="status">
+                  Narator oleh provider {ai.provider === "fallback1" ? "Cadangan 1" : ai.provider === "fallback2" ? "Cadangan 2" : "Utama"}{ai.providerModel ? ` · ${ai.providerModel}` : ""}.
+                  {ai.providerNote ? ` ${ai.providerNote}` : ""}
+                </p>
+              )}
               {ai.ttsError && <p className="ai-note warn" role="status">TTS: {ai.ttsError}</p>}
 
               {ai.research.sources.length > 0 && (

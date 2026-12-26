@@ -34,6 +34,10 @@ export interface AiState {
     error: string;
     updatedAt: number | null;
   };
+  provider?: "" | "utama" | "fallback1" | "fallback2";
+  providerAttempts?: number;
+  providerModel?: string;
+  providerNote?: string;
   ttsStatus: "idle" | "generating" | "ready" | "error";
   ttsAttempts: number;
   ttsError: string;
@@ -50,6 +54,25 @@ export interface AiConfig {
   missing: string[];
   tts: { baseUrl: string; hasKey: boolean; separate: boolean; configured: boolean };
   search: { baseUrl: string; hasKey: boolean; configured: boolean };
+  providers?: AiProviderStatus[];
+}
+export interface AiProviderStatus {
+  id: "utama" | "fallback1" | "fallback2";
+  label: string;
+  configured: boolean;
+  partial: boolean;
+  baseUrl: string;
+  model: string;
+  modelFromMain: boolean;
+  missing: string[];
+  envBase: string;
+  envKey: string;
+  envModel: string;
+  cooldownUntil: number | null;
+  lastOkAt: number | null;
+  lastFailAt: number | null;
+  lastStatus: number | null;
+  lastError: string;
 }
 export interface AiTestResult {
   ok: boolean;
@@ -354,6 +377,8 @@ interface Store {
   fallbackLink: (id: string, link: string) => Promise<Result>;
   fetchPackage: (id: string) => Promise<{ ok: boolean; package?: string; error?: string }>;
   fetchAiConfig: () => Promise<{ ok: boolean; config?: AiConfig; error?: string }>;
+  adminAiProviders: () => Promise<{ ok: boolean; providers?: AiProviderStatus[]; error?: string }>;
+  adminTestAiProvider: (id: string) => Promise<{ ok: boolean; httpStatus?: number | null; providers?: AiProviderStatus[]; error?: string }>;
   testAi: () => Promise<AiTestResult>;
   aiGenerate: (id: string) => Promise<Result>;
   aiResearch: (id: string) => Promise<Result>;
@@ -603,6 +628,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     },
     async testAi() {
       return api("/api/admin/ai/test", { method: "POST" });
+    },
+    async adminAiProviders() {
+      return api("/api/admin/ai/providers");
+    },
+    async adminTestAiProvider(id) {
+      return api(`/api/admin/ai/providers/${id}/test`, { method: "POST" });
     },
     async aiGenerate(id) {
       const r = await api(`/api/admin/orders/${id}/ai/generate`, { method: "POST" });

@@ -33,6 +33,19 @@ const AI_TTS_VOICE = process.env.AI_TTS_VOICE || '';
 const TTS_BASE_URL = (process.env.TTS_BASE_URL || AI_BASE_URL).replace(/\/+$/, '');
 const TTS_API_KEY = process.env.TTS_API_KEY || AI_API_KEY;
 const TTS_SEPARATE = !!(process.env.TTS_BASE_URL || process.env.TTS_API_KEY);
+// Provider teks AI cadangan (fallback narator) bila utama kena batas/gagal.
+// Bisa diisi lewat env ini atau panel admin tab "AI Cadangan" (panel menang
+// per-field atas env). Key tidak pernah dikirim utuh ke browser/log.
+const AI_FALLBACK_1_BASE_URL = process.env.AI_FALLBACK_1_BASE_URL || '';
+const AI_FALLBACK_1_API_KEY = process.env.AI_FALLBACK_1_API_KEY || '';
+const AI_FALLBACK_1_MODEL = process.env.AI_FALLBACK_1_MODEL || '';
+const AI_FALLBACK_2_BASE_URL = process.env.AI_FALLBACK_2_BASE_URL || '';
+const AI_FALLBACK_2_API_KEY = process.env.AI_FALLBACK_2_API_KEY || '';
+const AI_FALLBACK_2_MODEL = process.env.AI_FALLBACK_2_MODEL || '';
+// Cooldown provider kena HTTP 429: dilewati sementara, bukan permanen.
+const AI_COOLDOWN_DEFAULT_MS = 10 * 60 * 1000;
+const AI_COOLDOWN_MIN_MS = 60 * 1000;
+const AI_COOLDOWN_MAX_MS = 60 * 60 * 1000;
 // Adapter search bawaan berbentuk Tavily: POST {SEARCH_BASE_URL}/search.
 const SEARCH_BASE_URL = (process.env.SEARCH_BASE_URL || 'https://api.tavily.com').replace(/\/+$/, '');
 const SEARCH_API_KEY = process.env.SEARCH_API_KEY || '';
@@ -69,6 +82,7 @@ function loadDb() {
   if (!Array.isArray(db.deviceClaims)) db.deviceClaims = [];
   if (typeof db.serviceOn !== 'boolean') db.serviceOn = true;
   if (!db.telegramSettings || typeof db.telegramSettings !== 'object') db.telegramSettings = {};
+  if (!db.aiProviderStatus || typeof db.aiProviderStatus !== 'object') db.aiProviderStatus = {};
   if (!db.telegramSent || typeof db.telegramSent !== 'object') db.telegramSent = {};
   // Campaign kredit gratis: submission link postingan media sosial.
   // Migrasi aman: db lama tanpa field ini dianggap belum ada submission.
@@ -433,6 +447,7 @@ function publicQueue(includeOrders) {
 function defaultAi() {
   return {
     status: 'idle', narrator: '', attempts: 0, error: '', updatedAt: null,
+    provider: '', providerModel: '', providerNote: '', providerAttempts: 0, providerLog: [],
     research: { status: 'idle', query: '', sources: [], error: '', updatedAt: null },
     researchAttempts: 0,
     ttsStatus: 'idle', ttsAttempts: 0, ttsError: '', ttsFile: null, ttsDurationEstSec: null, ttsLinkToken: null,
@@ -455,7 +470,7 @@ function ensureAi(o) {
 }
 function sanitizeAiError(err) {
   let msg = String((err && err.message) || err || 'Terjadi kesalahan.').replace(/\s+/g, ' ').trim();
-  for (const secret of [AI_API_KEY, TTS_API_KEY, SEARCH_API_KEY]) {
+  for (const secret of [AI_API_KEY, TTS_API_KEY, SEARCH_API_KEY, AI_FALLBACK_1_API_KEY, AI_FALLBACK_2_API_KEY]) {
     if (secret) msg = msg.split(secret).join('[redacted]');
   }
   return msg.slice(0, 300) || 'Terjadi kesalahan.';
@@ -476,9 +491,12 @@ function aiConfig() {
     },
     missing,
     search: { baseUrl: SEARCH_BASE_URL, hasKey: !!SEARCH_API_KEY, configured: !!SEARCH_API_KEY },
+    providers: aiProvidersStatusView(),
   };
 }
 function textAiMissing() {
+  // Cadangan terkonfigurasi penuh cukup untuk generate walau utama kosong.
+  if (aiProviders().some(p => p.configured)) return [];
   const m = [];
   if (!AI_API_KEY) m.push('AI_API_KEY');
   if (!AI_TEXT_MODEL) m.push('AI_TEXT_MODEL');
@@ -515,6 +533,163 @@ async function readErrorSnippet(res) {
   } catch {
     return `HTTP ${res.status}`;
   }
+}
+
+// ---------- Provider teks AI: utama + 2 fallback env ----------
+// Urutan utama -> fallback 1 -> fallback 2 dalam job yang sama saat
+// HTTP 429, 5xx, timeout/error jaringan, atau respons kosong/tidak valid.
+// Error lain (mis. 400) berhenti, tidak pindah provider. Slot fallback
+// terkonfigurasi bila base URL + API key terisi; model kosong memakai
+// AI_TEXT_MODEL. Slot kosong/separuh terisi dilewati. Provider kena 429
+// masuk cooldown (Retry-After bila ada, dijepit 1-60 menit, default
+// 10 menit) dan dilewati job berikut sampai cooldown lewat.
+const AI_METADATA_HOSTS = new Set(['169.254.169.254', 'metadata.google.internal', 'metadata.google']);
+function normalizeAiBaseUrl(raw) {
+  const v = String(raw || '').trim();
+  if (!v) return { ok: false, error: 'Base URL kosong.' };
+  let u;
+  try { u = new URL(v); } catch { return { ok: false, error: 'Base URL tidak valid.' }; }
+  if (!['http:', 'https:'].includes(u.protocol)) return { ok: false, error: 'Base URL harus http/https.' };
+  if (u.username || u.password) return { ok: false, error: 'Base URL tidak boleh memuat kredensial.' };
+  if (AI_METADATA_HOSTS.has(u.hostname.toLowerCase())) return { ok: false, error: 'Base URL host metadata internal ditolak.' };
+  let pathName = u.pathname.replace(/\/+$/, '');
+  pathName = pathName.replace(/\/chat\/completions$/i, '').replace(/(\/v1)+$/i, '/v1');
+  return { ok: true, value: u.origin + pathName };
+}
+function aiProviders() {
+  const slots = [
+    { id: 'utama', label: 'Utama', baseRaw: AI_BASE_URL, apiKey: AI_API_KEY, model: AI_TEXT_MODEL, envBase: 'AI_BASE_URL', envKey: 'AI_API_KEY', envModel: 'AI_TEXT_MODEL' },
+    { id: 'fallback1', label: 'Cadangan 1', baseRaw: AI_FALLBACK_1_BASE_URL, apiKey: AI_FALLBACK_1_API_KEY, model: AI_FALLBACK_1_MODEL || AI_TEXT_MODEL, modelFromMain: !AI_FALLBACK_1_MODEL, envBase: 'AI_FALLBACK_1_BASE_URL', envKey: 'AI_FALLBACK_1_API_KEY', envModel: 'AI_FALLBACK_1_MODEL' },
+    { id: 'fallback2', label: 'Cadangan 2', baseRaw: AI_FALLBACK_2_BASE_URL, apiKey: AI_FALLBACK_2_API_KEY, model: AI_FALLBACK_2_MODEL || AI_TEXT_MODEL, modelFromMain: !AI_FALLBACK_2_MODEL, envBase: 'AI_FALLBACK_2_BASE_URL', envKey: 'AI_FALLBACK_2_API_KEY', envModel: 'AI_FALLBACK_2_MODEL' },
+  ];
+  return slots.map(slot => {
+    const norm = slot.baseRaw ? normalizeAiBaseUrl(slot.baseRaw) : { ok: false, error: '' };
+    const missing = [];
+    if (!slot.baseRaw) missing.push(slot.envBase);
+    else if (!norm.ok) missing.push(`${slot.envBase} tidak valid (${norm.error})`);
+    if (!slot.apiKey) missing.push(slot.envKey);
+    if (!slot.model) missing.push(slot.envModel === 'AI_TEXT_MODEL' ? 'AI_TEXT_MODEL' : `${slot.envModel}/AI_TEXT_MODEL`);
+    return {
+      ...slot, baseUrl: norm.ok ? norm.value : '', missing,
+      configured: missing.length === 0,
+      partial: !!(slot.baseRaw || slot.apiKey || (slot.id !== 'utama' && (slot.id === 'fallback1' ? AI_FALLBACK_1_MODEL : AI_FALLBACK_2_MODEL))),
+    };
+  });
+}
+function aiProviderState(id) {
+  if (!db.aiProviderStatus[id] || typeof db.aiProviderStatus[id] !== 'object') db.aiProviderStatus[id] = {};
+  return db.aiProviderStatus[id];
+}
+function aiCooldownUntil(id) {
+  const until = Number(aiProviderState(id).cooldownUntil || 0);
+  return until > Date.now() ? until : null;
+}
+// Status panel: base URL/model boleh tampil, key tidak pernah tampil.
+function aiProvidersStatusView() {
+  return aiProviders().map(p => {
+    const st = aiProviderState(p.id);
+    return {
+      id: p.id, label: p.label, configured: p.configured, partial: p.partial,
+      baseUrl: p.baseUrl, model: p.model, modelFromMain: !!p.modelFromMain,
+      missing: p.missing, envBase: p.envBase, envKey: p.envKey, envModel: p.envModel,
+      cooldownUntil: aiCooldownUntil(p.id),
+      lastOkAt: st.lastOkAt || null, lastFailAt: st.lastFailAt || null,
+      lastStatus: st.lastStatus ?? null, lastError: st.lastError || '',
+    };
+  });
+}
+class TextAiError extends Error {
+  constructor(message, status, retryAfterMs) {
+    super(message); this.httpStatus = status || null; this.retryAfterMs = retryAfterMs || null;
+  }
+}
+function parseRetryAfterMs(res) {
+  const v = res.headers.get('retry-after');
+  if (!v) return null;
+  const secs = Number(v);
+  if (Number.isFinite(secs) && secs >= 0) return secs * 1000;
+  const at = Date.parse(v);
+  return Number.isFinite(at) ? Math.max(0, at - Date.now()) : null;
+}
+async function callTextProvider(provider, system, user, timeoutMs) {
+  let res;
+  try {
+    res = await fetchWithTimeout(`${provider.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${provider.apiKey}` },
+      body: JSON.stringify({
+        model: provider.model, temperature: 0.7,
+        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+      }),
+    }, timeoutMs || 60000);
+  } catch (err) {
+    throw new TextAiError(sanitizeAiError(err), null);
+  }
+  if (!res.ok) throw new TextAiError(await readErrorSnippet(res), res.status, parseRetryAfterMs(res));
+  const data = await res.json().catch(() => null);
+  const content = data && data.choices && data.choices[0] && data.choices[0].message
+    ? String(data.choices[0].message.content || '').trim() : '';
+  if (!content) throw new TextAiError('Respons model kosong/tidak valid.', null);
+  return content;
+}
+function textAiFallbackable(err) {
+  const st = err && err.httpStatus;
+  return st == null || st === 429 || st >= 500;
+}
+function recordProviderResult(provider, ok, err) {
+  const st = aiProviderState(provider.id);
+  if (ok) {
+    st.lastOkAt = Date.now(); st.lastStatus = 200; st.lastError = ''; st.cooldownUntil = null;
+  } else {
+    st.lastFailAt = Date.now();
+    st.lastStatus = (err && err.httpStatus) ?? null;
+    st.lastError = sanitizeAiError(err).slice(0, 200);
+    if (err && err.httpStatus === 429) {
+      const wanted = err.retryAfterMs != null ? err.retryAfterMs : AI_COOLDOWN_DEFAULT_MS;
+      st.cooldownUntil = Date.now() + Math.min(AI_COOLDOWN_MAX_MS, Math.max(AI_COOLDOWN_MIN_MS, wanted));
+    }
+  }
+  try { saveDb(); } catch {}
+}
+// { content, provider, providerLabel, model, note, attempts:[{id,label,status}] }
+async function callTextAi(system, user) {
+  const providers = aiProviders();
+  const configured = providers.filter(p => p.configured);
+  if (!configured.length) {
+    throw new Error('AI belum terkonfigurasi: isi AI_API_KEY/AI_TEXT_MODEL atau slot AI_FALLBACK_1_*/AI_FALLBACK_2_* (base URL + API key) di env server lalu restart service.');
+  }
+  const attempts = [];
+  const skipped = [];
+  for (const provider of configured) {
+    const cooldown = aiCooldownUntil(provider.id);
+    if (cooldown) { skipped.push(`${provider.label} cooldown sampai ${fmtTime(cooldown)}`); continue; }
+    try {
+      const content = await callTextProvider(provider, system, user);
+      recordProviderResult(provider, true, null);
+      attempts.push({ id: provider.id, label: provider.label, status: 200 });
+      const notes = [];
+      for (const a of attempts.slice(0, -1)) {
+        notes.push(a.status === 429 ? `${a.label} kena batas (HTTP 429)` : a.status ? `${a.label} gagal (HTTP ${a.status})` : `${a.label} gagal/timeout`);
+      }
+      if (skipped.length) notes.push(skipped.join(', '));
+      return {
+        content, provider: provider.id, providerLabel: provider.label, model: provider.model,
+        note: notes.length ? `${notes.join('; ')}, memakai ${provider.label}.` : '', attempts,
+      };
+    } catch (err) {
+      recordProviderResult(provider, false, err);
+      attempts.push({ id: provider.id, label: provider.label, status: (err && err.httpStatus) ?? null, error: sanitizeAiError(err) });
+      if (!textAiFallbackable(err)) {
+        err.providerAttempts = attempts;
+        throw err;
+      }
+    }
+  }
+  const parts = attempts.map(a => `${a.label}: ${a.error}`);
+  if (skipped.length) parts.push(`Dilewati: ${skipped.join(', ')}`);
+  const err = new Error(`Semua provider AI gagal. ${parts.join(' | ')}`);
+  err.providerAttempts = attempts;
+  throw err;
 }
 function researchRank(source, topic) {
   let host = '';
@@ -605,32 +780,32 @@ async function generateNarrator(o, { researchFirst = false } = {}, rev) {
     } else if (!SEARCH_API_KEY && ai.research.status === 'idle') {
       ai.research = { status: 'skipped', query: '', sources: [], error: '', updatedAt: Date.now() };
     }
-    ai.attempts += 1;
     ai.status = 'generating';
     ai.error = '';
+    ai.provider = ''; ai.providerModel = ''; ai.providerNote = '';
     ai.updatedAt = Date.now();
     saveDb();
     const { system, user } = narratorPrompt(o, rev);
-    const res = await fetchWithTimeout(`${AI_BASE_URL}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AI_API_KEY}` },
-      body: JSON.stringify({
-        model: AI_TEXT_MODEL, temperature: 0.7,
-        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-      }),
-    }, 60000);
-    if (!res.ok) throw new Error(await readErrorSnippet(res));
-    const data = await res.json().catch(() => null);
-    const content = data && data.choices && data.choices[0] && data.choices[0].message
-      ? String(data.choices[0].message.content || '').trim() : '';
-    if (!content) throw new Error('Respons model kosong/tidak memuat narator.');
-    ai.narrator = content.slice(0, 4000);
+    const result = await callTextAi(system, user);
+    // Jatah generate hanya terpakai bila narator berhasil dibuat; kegagalan
+    // provider dicatat terpisah di providerAttempts/providerLog.
+    ai.attempts += 1;
+    ai.providerAttempts = (ai.providerAttempts || 0) + result.attempts.length;
+    ai.providerLog = result.attempts;
+    ai.narrator = result.content.slice(0, 4000);
+    ai.provider = result.provider;
+    ai.providerModel = result.model;
+    ai.providerNote = result.note;
     if (ai.ttsFile) ai.ttsError = 'Narator berubah setelah TTS dibuat. Buat ulang TTS agar audio cocok dengan narator final.';
     ai.status = 'ready';
     ai.error = '';
   } catch (err) {
     ai.status = 'error';
     ai.error = sanitizeAiError(err);
+    if (Array.isArray(err.providerAttempts)) {
+      ai.providerAttempts = (ai.providerAttempts || 0) + err.providerAttempts.length;
+      ai.providerLog = err.providerAttempts;
+    }
   } finally {
     ai.updatedAt = Date.now();
     saveDb();
@@ -755,6 +930,7 @@ function publicAi(o, rev) {
   const ai = ensureAi(rev || o);
   return {
     status: ai.status, narrator: ai.narrator || '', attempts: ai.attempts || 0,
+    provider: ai.provider || '', providerModel: ai.providerModel || '', providerNote: ai.providerNote || '', providerAttempts: ai.providerAttempts || 0,
     maxAttempts: aiMaxAttempts(rev), error: ai.error || '', updatedAt: ai.updatedAt || null,
     researchAttempts: ai.researchAttempts || 0,
     research: {
@@ -1915,6 +2091,44 @@ const server = http.createServer(async (req, res) => {
       result.ok = errors.length === 0;
       if (errors.length) result.error = errors.join(' ');
       return sendJson(res, 200, result);
+    }
+    // ---- Status provider teks AI (utama + fallback env) admin ----
+    if (p === '/api/admin/ai/providers' && req.method === 'GET') {
+      if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
+      return sendJson(res, 200, { ok: true, providers: aiProvidersStatusView() });
+    }
+    const aiProviderTestM = /^\/api\/admin\/ai\/providers\/(utama|fallback1|fallback2)\/test$/.exec(p);
+    if (aiProviderTestM && req.method === 'POST') {
+      if (!user || !user.isAdmin) return apiError(res, 403, 'Khusus admin.');
+      if (!rateLimit('ai-provider-test:' + user.username, 10, 60 * 60 * 1000)) return apiError(res, 429, 'Terlalu banyak tes provider AI dalam sejam. Coba lagi nanti.');
+      const provider = aiProviders().find(x => x.id === aiProviderTestM[1]);
+      if (!provider.configured) {
+        return sendJson(res, 200, { ok: false, error: `Provider ${provider.label} belum terkonfigurasi. Kurang: ${provider.missing.join(', ')} di env server, lalu restart service.`, providers: aiProvidersStatusView() });
+      }
+      try {
+        const r = await fetchWithTimeout(`${provider.baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${provider.apiKey}` },
+          body: JSON.stringify({ model: provider.model, max_tokens: 1, messages: [{ role: 'user', content: 'ping' }] }),
+        }, 20000);
+        if (!r.ok) {
+          const err = new TextAiError(await readErrorSnippet(r), r.status, parseRetryAfterMs(r));
+          recordProviderResult(provider, false, err);
+          auditLog('ai_provider_test', provider.id, user.username, `Tes provider ${provider.label} gagal HTTP ${r.status}.`);
+          saveDb();
+          return sendJson(res, 200, { ok: false, httpStatus: r.status, error: `Tes ${provider.label} gagal: ${sanitizeAiError(err)}`, providers: aiProvidersStatusView() });
+        }
+        await r.json().catch(() => null);
+        recordProviderResult(provider, true, null);
+        auditLog('ai_provider_test', provider.id, user.username, `Tes provider ${provider.label} ok (model ${provider.model}).`);
+        saveDb();
+        return sendJson(res, 200, { ok: true, httpStatus: r.status, providers: aiProvidersStatusView() });
+      } catch (err) {
+        recordProviderResult(provider, false, err);
+        auditLog('ai_provider_test', provider.id, user.username, `Tes provider ${provider.label} gagal: ${sanitizeAiError(err).slice(0, 120)}`);
+        saveDb();
+        return sendJson(res, 200, { ok: false, httpStatus: null, error: `Tes ${provider.label} gagal: ${sanitizeAiError(err)}`, providers: aiProvidersStatusView() });
+      }
     }
     if ((p === '/api/auth/login' || p === '/api/auth/register') && req.method === 'POST') {
       return apiError(res, 410, 'Masuk dan daftar sekarang memakai Google.');
